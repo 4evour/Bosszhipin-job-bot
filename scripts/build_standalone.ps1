@@ -1,4 +1,4 @@
-﻿# Phase D：Windows 上打 standalone .exe / NSIS / MSI（macOS .app 的等价物）。
+﻿# Phase D：Windows 上打 standalone .exe / NSIS（macOS .app 的等价物）。
 #
 # 跟 build_standalone.sh 平行——固化"嵌入式 Python 组装 + 业务包安装 +
 # Rust 链接参数 + tauri bundle"整条流程。**不要手工拆步骤跑**：漏掉
@@ -12,7 +12,6 @@
 # 产物：
 #   src-tauri\target\bundle-release\boss-zhipin.exe                  （raw exe）
 #   src-tauri\target\bundle-release\bundle\nsis\*-setup.exe          （NSIS 安装器）
-#   src-tauri\target\bundle-release\bundle\msi\*.msi                 （MSI 安装器）
 #
 # 前置：
 #   - Visual Studio Build Tools（含 "Desktop development with C++" workload）
@@ -35,6 +34,13 @@ $EmbedPy      = Join-Path $PyembedDir 'python\python.exe'
 # Cargo.lock 在 mac 端用 Cargo >=1.78 生成（lockfile v4），低版本直接
 # "lock file version 4 ... does not understand"。在 step 5 才炸太晚——
 # 已经花了几十分钟拉 torch 和编前端，这里 fail-fast。
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    throw "找不到 cargo：请安装 Rust MSVC 工具链与 Visual Studio Build Tools 的 C++ 桌面开发组件"
+}
+$RustHost = (& rustc -vV | Select-String '^host: ' | Select-Object -First 1).Line
+if ($RustHost -ne 'host: x86_64-pc-windows-msvc') {
+    throw "Windows x64 安装包需要 x86_64-pc-windows-msvc Rust 工具链与 Visual Studio Build Tools ($RustHost)"
+}
 $CargoVersionLine = (& cargo --version) 2>$null
 if ($LASTEXITCODE -ne 0 -or -not $CargoVersionLine) {
     throw "找不到 cargo——装 Visual Studio Build Tools + rustup 之后重跑"
@@ -99,11 +105,11 @@ Write-Host "==> 嵌入式 Python: $PyVersion"
 # --break-system-packages：uv 把自己装的 python-build-standalone 标成 PEP 668
 # "externally managed"，默认拒绝 pip 写入。本场景就是要往里写，加 flag 放行。
 # （macOS 的 .sh 没踩到大概是早期 uv 没强制，新版 uv 两边都会拦。）
-Write-Host "==> 安装 boss_zhipin + 依赖到 pyembed（首次会拉 torch，较慢）"
+Write-Host "==> 安装 boss_zhipin + 依赖到 pyembed"
 $env:PYTAURI_STANDALONE = '1'
 uv pip install --exact --compile-bytecode --break-system-packages `
     "--python=$EmbedPy" `
-    --reinstall-package=boss-zhipin-job-search `
+    --reinstall-package=bosszhipin-job-bot `
     "$RepoRoot[standalone]"
 if ($LASTEXITCODE -ne 0) { throw "uv pip install 失败（exit $LASTEXITCODE）" }
 
@@ -128,13 +134,12 @@ $PythonLibs = Join-Path $PyembedDir 'python\libs'
 if (-not (Test-Path $PythonLibs)) {
     throw "$PythonLibs 不存在——python-build-standalone 该带 libs/python313.lib 给 pyo3 链"
 }
-# 注意：RUSTFLAGS 按 whitespace 切，路径里如果有空格会炸。本仓库默认装 E:\
-# 下没空格，没空格就别提前优化；以后真踩到再用 CARGO_ENCODED_RUSTFLAGS。
-$env:RUSTFLAGS = "-L native=$PythonLibs"
+$env:CARGO_ENCODED_RUSTFLAGS = "-L$([char]31)native=$PythonLibs"
 
 # ---------- 5. 前端 + tauri bundle ----------
 Write-Host "==> pnpm install（tauri-ui）"
 $TauriUiDir = Join-Path $RepoRoot 'tauri-ui'
+$env:TAURI_FRONTEND_PATH = $TauriUiDir
 pnpm --dir $TauriUiDir install --frozen-lockfile
 if ($LASTEXITCODE -ne 0) { throw "pnpm install 失败（exit $LASTEXITCODE）" }
 
@@ -145,6 +150,7 @@ $TauriBin = Join-Path $TauriUiDir 'node_modules\.bin\tauri.cmd'
 if (-not (Test-Path $TauriBin)) { throw "tauri CLI 没装：$TauriBin（pnpm install 失败？）" }
 & $TauriBin build `
     --config (Join-Path $RepoRoot 'src-tauri\tauri.bundle.json') `
+    --bundles nsis `
     -- --profile bundle-release
 if ($LASTEXITCODE -ne 0) { throw "tauri build 失败（exit $LASTEXITCODE）" }
 
@@ -157,21 +163,9 @@ if (-not $ExeMatches) { throw "没找到 boss-zhipin.exe 产物——cargo build
 $Exe = $ExeMatches[0].FullName
 Write-Host "==> raw exe: $Exe"
 
-# bundle installer 列举：NSIS / MSI 看 tauri.conf.json bundle targets
-$Bundles = Get-ChildItem -Path $TargetRoot -Recurse `
-    -Include '*.msi', '*-setup.exe' -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -match 'bundle-release' }
-if ($Bundles) {
-    foreach ($b in $Bundles) {
-        Write-Host "[OK] 安装器：$($b.FullName)"
-    }
-} else {
-    Write-Warning "没生成 NSIS/MSI 安装器，检查 tauri.conf.json 的 bundle.targets"
-    Write-Host  "（raw exe 已生成，但 python313.dll 等 resources 只在 installer 里拷齐）"
+$NsisDir = Join-Path $TargetRoot 'bundle-release\bundle\nsis'
+$Installers = @(Get-ChildItem -LiteralPath $NsisDir -Filter '*-setup.exe' -File -ErrorAction SilentlyContinue)
+if (-not $Installers) { throw "未生成可分发的 NSIS 安装器：$NsisDir" }
+foreach ($Installer in $Installers) {
+    Write-Host "[OK] 安装器：$($Installer.FullName)"
 }
-
-# 提醒：dumpbin 检查 IMPORTS 是 nice-to-have，但 import 只记 DLL 文件名
-# （python313.dll），不记路径——能不能链对靠 bundle 后跟 DLL 同目录。
-# 装一遍 installer，开 .exe，看 Process Explorer 里加载的 python313.dll 路径
-# 是不是装目录下那份。
-Write-Host "[OK] 构建完成"

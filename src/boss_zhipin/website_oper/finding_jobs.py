@@ -26,6 +26,8 @@ import sys
 import nodriver as uc
 from nodriver import Config
 
+from boss_zhipin.website_oper.browser_choice import select_browser
+
 log = logging.getLogger(__name__)
 
 # 持久化 Chrome profile：第一次手动扫码后 cookie 会留下，之后跑就跳过登录。
@@ -36,6 +38,7 @@ CHROME_PROFILE_DIR = os.path.abspath(
 
 _browser: uc.Browser | None = None
 _tab: uc.Tab | None = None
+_browser_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -170,10 +173,10 @@ async def shutdown() -> None:
     ``Browser.stop()`` 是同步函数，但本函数声明 ``async`` 是为了让 GUI
     runner 能 ``await shutdown()``（runner 一律 await，sync/async 不混用）。
 
-    重启注意：这只关 Chrome 进程；nodriver 跟 uvloop 的重启不兼容问题需要
+    重启注意：这只关工具启动的浏览器 进程；nodriver 跟 uvloop 的重启不兼容问题需要
     GUI 入口传 ``loop="asyncio"`` 才能彻底解决（见 project memory）。
     """
-    global _browser, _tab
+    global _browser, _tab, _browser_name
     if _browser is not None:
         try:
             _browser.stop()
@@ -181,6 +184,7 @@ async def shutdown() -> None:
             log.warning("browser.stop() 失败（不致命）: %s", e)
     _browser = None
     _tab = None
+    _browser_name = None
 
 
 def _clear_singleton_locks(profile_dir: str) -> None:
@@ -219,19 +223,17 @@ def _kill_profile_chrome(profile_dir: str) -> None:
 
 
 def _kill_profile_chrome_windows(profile_dir: str) -> None:
-    """Windows 下按命令行里的 user-data-dir 回收工具专用 Chrome。"""
+    """Windows 下按命令行里的 user-data-dir 回收工具专用浏览器。"""
     powershell = shutil.which("powershell") or shutil.which("pwsh")
     if not powershell:
         log.debug("找不到 PowerShell，跳过 Windows Chrome 回收")
         return
     script = r"""
-$profile = [System.IO.Path]::GetFullPath($args[0])
+$profile = [System.IO.Path]::GetFullPath($env:BOSS_BROWSER_REAP_PROFILE)
 $escaped = [Regex]::Escape($profile)
 $processes = Get-CimInstance Win32_Process | Where-Object {
-  $_.CommandLine -and $_.Name -like 'chrome*' -and (
-    $_.CommandLine -match "--user-data-dir=`"?$escaped`"?" -or
-    $_.CommandLine -match "--user-data-dir=$escaped"
-  )
+  $_.CommandLine -and $_.Name -in @('chrome.exe', 'msedge.exe') -and
+  $_.CommandLine -match ('(?:^|\s)"?--user-data-dir="?' + $escaped + '"?(?:\s|$)')
 }
 foreach ($p in $processes) {
   try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
@@ -239,12 +241,13 @@ foreach ($p in $processes) {
 """
     try:
         subprocess.run(
-            [powershell, "-NoProfile", "-Command", script, profile_dir],
+            [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+            env={**os.environ, "BOSS_BROWSER_REAP_PROFILE": profile_dir},
             capture_output=True,
             timeout=10,
         )
     except Exception as e:  # noqa: BLE001 — best-effort 清理，失败不致命
-        log.debug("Windows 回收工具专用 Chrome 跳过：%s", e)
+        log.debug("Windows 回收工具专用浏览器 跳过：%s", e)
 
 
 def _reap_profile_chrome(profile_dir: str) -> None:
@@ -276,24 +279,25 @@ async def _start_browser_with_retry(config: Config, attempts: int = 3) -> uc.Bro
 
 
 async def open_browser_with_options(url: str, browser: str) -> None:
-    """启动 Chrome 并打开 url。``browser`` 仅接受 ``"chrome"``。"""
-    global _browser, _tab
-    if browser != "chrome":
-        raise NotImplementedError(
-            f"browser={browser!r} 不再支持；nodriver 只走 Chrome。"
-        )
-    os.makedirs(CHROME_PROFILE_DIR, exist_ok=True)
-    # 起之前先收掉上次没退干净、占着本 profile 的孤儿 Chrome + 清残留锁，
-    # 否则会复现用户实测的 "Failed to connect to browser"（profile 被旧实例锁住）。
-    _reap_profile_chrome(CHROME_PROFILE_DIR)
-    config = Config()
-    config.user_data_dir = CHROME_PROFILE_DIR
-    config.headless = False
-    _browser = await _start_browser_with_retry(config)
+    """启动指定浏览器并打开 URL。CLI 也可传入原有的 ``chrome``。"""
+    selected = select_browser(browser)
+    await _open_selected_browser(url, *selected)
 
-    # 持久化 profile 启动时 Chrome 会把上次的 tab 都恢复出来；脚本控制的 tab
-    # 直接放到一个独立的新窗口里，跟历史窗口井水不犯河水，新窗口默认抢焦。
-    _tab = await _browser.get(url, new_window=True)
+
+async def _open_selected_browser(url: str, browser: str, executable: str) -> None:
+    global _browser, _tab, _browser_name
+    await shutdown()
+    profile_dir = CHROME_PROFILE_DIR if browser == "chrome" else f"{CHROME_PROFILE_DIR}-{browser}"
+    os.makedirs(profile_dir, exist_ok=True)
+    config = Config(user_data_dir=profile_dir, browser_executable_path=executable, headless=False)
+    _reap_profile_chrome(profile_dir)
+    _browser = await _start_browser_with_retry(config)
+    try:
+        _tab = await _browser.get(url, new_window=True)
+    except Exception:
+        await shutdown()
+        raise
+    _browser_name = browser
     try:
         await _tab.activate()
         await _tab.bring_to_front()
@@ -305,17 +309,15 @@ async def open_browser_with_options(url: str, browser: str) -> None:
     log.info("页面已稳定，当前URL: %s", stable_url)
 
 
-async def prepare_manual_boss_page(url: str = "") -> dict:
-    """准备一个可由工具控制的 BOSS 页面，供用户手动筛选后继续抓取。"""
+async def prepare_manual_boss_page(url: str = "", browser: str = "auto") -> dict:
+    """在所选浏览器中打开或复用受控的 BOSS 页面。"""
     target_url = (url or "").strip() or RECOMMEND_URL
-    if _tab is None:
-        await open_browser_with_options(target_url, "chrome")
-    else:
+    selected, executable = select_browser(browser)
+    if _tab is not None and _browser_name == selected and "zhipin.com" in get_current_url():
         await ensure_current_tab()
-        current_url = get_current_url()
-        if "zhipin.com" not in current_url:
-            await open_browser_with_options(target_url, "chrome")
-    return get_browser_page_state()
+    else:
+        await _open_selected_browser(target_url, selected, executable)
+    return {**get_browser_page_state(), "browser": selected}
 
 
 async def ensure_current_tab() -> None:

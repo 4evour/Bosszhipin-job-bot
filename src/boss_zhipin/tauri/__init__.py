@@ -147,9 +147,13 @@ async def start_run(
     if runner.is_running():
         raise RuntimeError(msg("err.already_running"))
 
-    # 名字非空前置校验：usr_name 会作为招呼语署名直接传给业务代码。
     if not body.config.usr_name.strip():
-        raise ValueError(msg("err.need_name"))
+        from boss_zhipin.config.profiles import load_profile
+
+        profile_name = body.config.profile
+        send = load_profile(profile_name).data.get("send", {}) if profile_name else {}
+        if send.get("mode") != "scan":
+            raise ValueError(msg("err.need_name"))
 
     progress_channel = body.progress_channel.channel_on(webview_window.as_ref_webview())
     log_channel = body.log_channel.channel_on(webview_window.as_ref_webview())
@@ -196,7 +200,7 @@ async def stop_run() -> dict[str, str]:
 
 @commands.command()
 async def shutdown_browser() -> dict[str, str]:
-    """关 Chrome——给"完全重置"按钮用。stop_run 之后再调这个才能从头来。"""
+    """关工具启动的浏览器——给"完全重置"按钮用。stop_run 之后再调这个才能从头来。"""
     from boss_zhipin.website_oper import finding_jobs
 
     await finding_jobs.shutdown()
@@ -205,17 +209,18 @@ async def shutdown_browser() -> dict[str, str]:
 
 class _OpenManualBrowserBody(_CamelModel):
     url: str = ""
+    browser: str = "auto"
 
 
 @commands.command()
 async def open_manual_browser(body: _OpenManualBrowserBody) -> dict:
-    """只打开受控 Chrome，供用户在 BOSS 网页端手动筛选后再运行。"""
+    """只打开受控浏览器，供用户在 BOSS 网页端手动筛选后再运行。"""
     from boss_zhipin.website_oper import finding_jobs
 
     if runner.is_running():
         raise RuntimeError("任务运行中，不能重新打开手动筛选页")
 
-    return await finding_jobs.prepare_manual_boss_page(body.url)
+    return await finding_jobs.prepare_manual_boss_page(body.url, body.browser)
 
 
 # ---------- GUI v0.2 profile / greeting ----------

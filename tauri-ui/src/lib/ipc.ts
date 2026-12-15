@@ -68,6 +68,8 @@ export type RunState = {
   page_filters?: Record<string, unknown>[];
 };
 
+export type BrowserChoice = "auto" | "edge" | "chrome";
+
 export type BrowserPageState = {
   has_tab: boolean;
   url: string;
@@ -82,7 +84,8 @@ export const ipc = {
     pyInvoke<{ status: string }>("start_run", { config, progressChannel, logChannel }),
   stopRun: () => pyInvoke<{ status: string }>("stop_run", {}),
   shutdownBrowser: () => pyInvoke<{ status: string }>("shutdown_browser", {}),
-  openManualBrowser: () => pyInvoke<BrowserPageState>("open_manual_browser", { url: "" }),
+  openManualBrowser: (browser: BrowserChoice) =>
+    pyInvoke<BrowserPageState & { browser: Exclude<BrowserChoice, "auto"> }>("open_manual_browser", { browser }),
   listProfiles: () => pyInvoke<{ profiles: ProfileSummary[] }>("list_profiles", {}),
   getProfile: (name: string) => pyInvoke<LoadedProfile>("get_profile", { name }),
   saveProfile: (name: string, data: ProfileData) =>

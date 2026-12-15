@@ -463,13 +463,13 @@ def test_get_browser_page_state_returns_idle_when_no_tab(monkeypatch):
 
 
 def test_kill_profile_chrome_windows_targets_user_data_dir(monkeypatch):
-    calls: list[list[str]] = []
+    calls = []
 
     def fake_which(name: str):
         return "powershell" if name == "powershell" else None
 
     def fake_run(args, **kwargs):
-        calls.append(args)
+        calls.append((args, kwargs["env"]))
 
     monkeypatch.setattr(finding_jobs.shutil, "which", fake_which)
     monkeypatch.setattr(finding_jobs.subprocess, "run", fake_run)
@@ -477,10 +477,10 @@ def test_kill_profile_chrome_windows_targets_user_data_dir(monkeypatch):
     finding_jobs._kill_profile_chrome_windows(r"D:\boss自动化投递\chrome_profile")
 
     assert calls
-    command = calls[0]
+    command, env = calls[0]
     assert command[0] == "powershell"
-    assert "Stop-Process" in command[3]
-    assert command[-1] == r"D:\boss自动化投递\chrome_profile"
+    assert "Stop-Process" in command[-1]
+    assert env["BOSS_BROWSER_REAP_PROFILE"] == r"D:\boss自动化投递\chrome_profile"
 
 
 def test_prepare_manual_boss_page_opens_recommend_page_without_tab(monkeypatch):
@@ -496,12 +496,13 @@ def test_prepare_manual_boss_page_opens_recommend_page_without_tab(monkeypatch):
             async def bring_to_front(self):
                 return None
 
-        async def open_browser(url: str, browser: str):
+        async def open_browser(url: str, browser: str, executable: str):
             opened.append((url, browser))
             monkeypatch.setattr(finding_jobs, "_tab", FakeTab())
 
         monkeypatch.setattr(finding_jobs, "_tab", None)
-        monkeypatch.setattr(finding_jobs, "open_browser_with_options", open_browser)
+        monkeypatch.setattr(finding_jobs, "_open_selected_browser", open_browser)
+        monkeypatch.setattr(finding_jobs, "select_browser", lambda _: ("chrome", "chrome.exe"))
 
         state = await finding_jobs.prepare_manual_boss_page()
 
@@ -526,11 +527,13 @@ def test_prepare_manual_boss_page_reuses_existing_boss_tab(monkeypatch):
             async def bring_to_front(self):
                 activated.append("front")
 
-        async def open_browser(url: str, browser: str):
+        async def open_browser(url: str, browser: str, executable: str):
             opened.append(url)
 
         monkeypatch.setattr(finding_jobs, "_tab", FakeTab())
-        monkeypatch.setattr(finding_jobs, "open_browser_with_options", open_browser)
+        monkeypatch.setattr(finding_jobs, "_browser_name", "chrome")
+        monkeypatch.setattr(finding_jobs, "_open_selected_browser", open_browser)
+        monkeypatch.setattr(finding_jobs, "select_browser", lambda _: ("chrome", "chrome.exe"))
 
         state = await finding_jobs.prepare_manual_boss_page()
 
@@ -554,11 +557,13 @@ def test_prepare_manual_boss_page_reopens_when_current_tab_is_not_boss(monkeypat
             async def bring_to_front(self):
                 return None
 
-        async def open_browser(url: str, browser: str):
+        async def open_browser(url: str, browser: str, executable: str):
             opened.append((url, browser))
 
         monkeypatch.setattr(finding_jobs, "_tab", FakeTab())
-        monkeypatch.setattr(finding_jobs, "open_browser_with_options", open_browser)
+        monkeypatch.setattr(finding_jobs, "_browser_name", "chrome")
+        monkeypatch.setattr(finding_jobs, "_open_selected_browser", open_browser)
+        monkeypatch.setattr(finding_jobs, "select_browser", lambda _: ("chrome", "chrome.exe"))
 
         await finding_jobs.prepare_manual_boss_page("https://www.zhipin.com/web/geek/jobs")
 
