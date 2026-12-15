@@ -36,14 +36,24 @@
 
 ## 快速开始
 
-### 环境要求
+### Windows 安装包（64 位）
+
+正式发布后，在 [GitHub Releases](https://github.com/4evour/Bosszhipin-job-bot/releases) 下载 `*-setup.exe` 并双击安装，再从开始菜单打开 **BOSS Zhipin Helper**。
+
+1. 点击「打开 BOSS 页面」。自动选择优先使用受支持的系统默认浏览器，其次尝试 Edge，再尝试 Chrome。也可以手动选择。
+2. 在工具打开的窗口扫码登录，再到网页选择城市和岗位。两个浏览器分别保存登录状态。
+3. 回到工具，选择「扫描岗位」并点击「开始运行」。该模式只记录匹配岗位。
+
+### 从源码运行
+
+#### 环境要求
 
 - Python >= 3.11
-- Chrome stable
+- Windows 界面支持 Edge 和 Chrome。命令行和其他平台使用 Chrome
 - [uv](https://docs.astral.sh/uv/)
 - Windows / macOS / Linux
 
-### 安装
+#### 安装
 
 ```bash
 git clone https://github.com/4evour/Bosszhipin-job-bot.git
@@ -52,7 +62,7 @@ uv sync
 cp .env.example .env
 ```
 
-### 启动 GUI
+#### 启动 GUI
 
 ```bash
 uv run python -m boss_zhipin.tauri
@@ -71,7 +81,7 @@ GUI 中配置：
 
 GUI 的正确流程是：先点击“打开手动浏览器”，在 BOSS 页面完成登录和网页筛选，再回到 GUI 点击“开始”。GUI 会复用当前受控浏览器页面，不会自动根据 `BOSS_START_URL` 跳转，也不会自动点击 profile 中的城市、学历等页面筛选控件。
 
-首次打开会使用独立 Chrome profile：`./chrome_profile/`。扫码登录一次后，cookie 会保存在这个目录里，后续运行通常不需要重复登录。
+源码运行时，Chrome 使用独立的 `./chrome_profile/`，Edge 使用 `./chrome_profile-edge/`。安装版将这些资料保存在当前 Windows 用户的应用数据目录。
 
 ## 运行模式
 

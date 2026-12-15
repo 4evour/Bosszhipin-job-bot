@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
-import { ipc, type LoadedProfile, type ProfileSummary, type ProgressEvent, type RunConfig } from "../lib/ipc";
+import { ipc, type BrowserChoice, type LoadedProfile, type ProfileSummary, type ProgressEvent, type RunConfig } from "../lib/ipc";
 import { LANGS, optionLabel, type Lang } from "../lib/i18n";
 import {
   buildProfileData,
@@ -56,7 +56,9 @@ export default function Dashboard() {
 
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
   const [profileName, setProfileName] = useState(DEFAULT_PROFILE_NAME);
-  const [mode, setMode] = useState<Mode>("auto");
+  const [mode, setMode] = useState<Mode>("scan");
+  const [browser, setBrowser] = useState<BrowserChoice>("auto");
+  const [browserStatus, setBrowserStatus] = useState<string | null>(null);
   const [usrName, setUsrName] = useState("");
   const [label, setLabel] = useState("后端开发实习");
   const [startUrl, setStartUrl] = useState("");
@@ -228,7 +230,7 @@ export default function Dashboard() {
   }
 
   function validateBeforeRun(): string | null {
-    if (!usrName.trim()) return t("validation.userName");
+    if (mode !== "scan" && !usrName.trim()) return t("validation.userName");
     if (!profileName.trim()) return t("validation.profileName");
     if ((mode === "review" || mode === "auto") && !greeting.trim()) return t("validation.greeting");
     if (mode === "auto" && !rule.anyKeywords.trim()) return t("validation.anyKeywords");
@@ -244,7 +246,14 @@ export default function Dashboard() {
     setBusy(true);
     setMessage(null);
     try {
-      await ipc.saveGreeting(greeting.trim(), greetingPath.trim() || "./greetings/default.txt");
+      const page = await ipc.getBrowserPageState();
+      if (!page.has_tab) {
+        setMessage(t("message.openBrowserFirst"));
+        return;
+      }
+      if (mode !== "scan") {
+        await ipc.saveGreeting(greeting.trim(), greetingPath.trim() || "./greetings/default.txt");
+      }
       await ipc.saveProfile(profileName.trim(), currentProfileData());
       clear();
       setRunning(true);
@@ -283,10 +292,11 @@ export default function Dashboard() {
     }
   }
 
-  async function resetChrome() {
+  async function resetBrowser() {
     setBusy(true);
     try {
       await ipc.shutdownBrowser();
+      setBrowserStatus(null);
       pushLog(`${formatLocalTime()} ${t("message.browserClosed")}`);
     } catch (err) {
       pushLog(`${formatLocalTime()} ${t("message.browserCloseFailed", { error: String(err) })}`);
@@ -297,14 +307,15 @@ export default function Dashboard() {
 
   async function openManualBrowser() {
     setBusy(true);
-    setMessage(null);
+    setBrowserStatus(null);
     try {
-      const state = await ipc.openManualBrowser();
-      pushLog(`${formatLocalTime()} ${t("message.manualBrowserOpened")} ${state.url || ""}`.trim());
-      setMessage(t("message.manualBrowserOpened"));
+      const state = await ipc.openManualBrowser(browser);
+      const detail = t("message.manualBrowserOpened", { browser: t(`browser.${state.browser}`) });
+      pushLog(`${formatLocalTime()} ${detail} ${state.url || ""}`.trim());
+      setBrowserStatus(detail);
     } catch (err) {
       pushLog(`${formatLocalTime()} ${t("message.manualBrowserOpenFailed", { error: String(err) })}`);
-      setMessage(t("message.manualBrowserOpenFailed", { error: String(err) }));
+      setBrowserStatus(t("message.manualBrowserOpenFailed", { error: String(err) }));
     } finally {
       setBusy(false);
     }
@@ -365,6 +376,25 @@ export default function Dashboard() {
 
       <main className="mx-auto grid max-w-7xl gap-5 px-6 py-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]">
         <section className="space-y-5">
+          <Panel title={t("panel.browserSetup")}>
+            <p className="mb-3 text-sm text-[var(--ink)]">{t("browser.guide")}</p>
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label={t("field.browser")}>
+                <select className="field-select" value={browser} disabled={running || busy}
+                  onChange={(e) => {
+                    setBrowser(e.target.value as BrowserChoice);
+                    setBrowserStatus(null);
+                  }}>
+                  <option value="auto">{t("browser.auto")}</option>
+                  {/Windows/i.test(navigator.userAgent) && <option value="edge">{t("browser.edge")}</option>}
+                  <option value="chrome">{t("browser.chrome")}</option>
+                </select>
+              </Field>
+              <button className="btn-secondary" onClick={openManualBrowser} disabled={running || busy}>{t("button.openManualBrowser")}</button>
+              <button className="btn-ghost" onClick={resetBrowser} disabled={running || busy}>{t("button.resetBrowser")}</button>
+            </div>
+            {browserStatus && <p className="message-line mt-2" role="status">{browserStatus}</p>}
+          </Panel>
           <Panel title={t("panel.profile")}>
             <div className="grid gap-4 md:grid-cols-[1fr_1fr]">
               <Field label={t("field.currentProfile")}>
@@ -537,8 +567,6 @@ export default function Dashboard() {
             <button className="btn-primary" onClick={startRun} disabled={running || busy}>{t("button.start")}</button>
             <button className="btn-secondary" onClick={stopRun} disabled={!running || busy}>{t("button.stop")}</button>
             <button className="btn-secondary" onClick={saveConfig} disabled={busy}>{t("button.saveProfile")}</button>
-            <button className="btn-secondary" onClick={openManualBrowser} disabled={running || busy}>{t("button.openManualBrowser")}</button>
-            <button className="btn-ghost" onClick={resetChrome} disabled={running || busy}>{t("button.resetBrowser")}</button>
             {message && <span className="message-line">{message}</span>}
           </div>
         </section>
