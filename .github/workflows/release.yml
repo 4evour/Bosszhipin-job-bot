@@ -16,6 +16,7 @@ on:
   push:
     tags:
       - 'v*'
+      - '!v*-mac-preview.*'
 
 permissions:
   contents: read
