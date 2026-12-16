@@ -48,7 +48,8 @@ jobs:
           test "$(uname -m)" = arm64
           version="${MAC_PREVIEW_REF#v}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-mac-preview\.[0-9]+$ ]]
-          uv run --no-project python scripts/set_version.py "$version"
+          # The platform-specific tag suffix is for the DMG names, not Python metadata.
+          uv run --no-project python scripts/set_version.py "${version%-mac-preview.*}"
           echo "MAC_PREVIEW_VERSION=$version" >> "$GITHUB_ENV"
       - name: Build the lightweight and bundled-browser images
         run: bash scripts/package_macos_preview.sh "$MAC_PREVIEW_VERSION"
