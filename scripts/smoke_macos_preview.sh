@@ -5,6 +5,9 @@ dmg="${1:?DMG required}"
 flavor="${2:?lite or full required}"
 [[ "$flavor" == lite || "$flavor" == full ]]
 temp="$(mktemp -d)"
+# On macOS TMPDIR may start with /var, a symlink Tauri rejects in current_exe().
+temp="$(cd "$temp" && pwd -P)"
+printf '\n==> Testing %s installer: %s\n' "$flavor" "$dmg"
 mount="$temp/mount"
 app_pid=""
 attached=0
