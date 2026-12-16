@@ -23,7 +23,7 @@ attached=1
 app="$temp/BOSS Zhipin Helper.app"
 ditto "$mount/BOSS Zhipin Helper.app" "$app"
 codesign --verify --deep --strict "$app"
-lipo -verify_arch arm64 "$app/Contents/MacOS/boss-zhipin"
+lipo "$app/Contents/MacOS/boss-zhipin" -verify_arch arm64
 if [[ "$flavor" == full ]]; then
     test -s "$mount/Chromium-LICENSE.txt"
     test -x "$app/Contents/Helpers/Chromium.app/Contents/MacOS/Chromium"

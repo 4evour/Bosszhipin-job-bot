@@ -13,7 +13,7 @@ trap 'rm -rf -- "$temp"' EXIT
 mkdir -p "$out" "$temp/lite" "$temp/full"
 
 BOSS_MAC_BUNDLES=app bash scripts/build_standalone.sh
-lipo -verify_arch arm64 "$app/Contents/MacOS/boss-zhipin"
+lipo "$app/Contents/MacOS/boss-zhipin" -verify_arch arm64
 ditto "$app" "$temp/lite/${app##*/}"
 ditto "$app" "$temp/full/${app##*/}"
 
@@ -28,7 +28,7 @@ full_app="$temp/full/${app##*/}"
 helper="$full_app/Contents/Helpers/Chromium.app"
 mkdir -p "$full_app/Contents/Helpers"
 ditto "$temp/browser/chrome-mac/Chromium.app" "$helper"
-lipo -verify_arch arm64 "$helper/Contents/MacOS/Chromium"
+lipo "$helper/Contents/MacOS/Chromium" -verify_arch arm64
 /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$helper/Contents/Info.plist"
 cp scripts/chromium-LICENSE.txt "$temp/full/Chromium-LICENSE.txt"
 printf '%s\n' "Chromium revision $browser. Third-party notices: chrome://credits in the bundled browser." > "$temp/full/Chromium-NOTICE.txt"
