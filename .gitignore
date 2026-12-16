@@ -44,8 +44,7 @@
 /vectorstores/
 /logs/
 /chrome_profile/
-/chrome_profile-edge/
-/chrome_profile-chromium/
+/chrome_profile-*/
 /profiles/111.yml
 /assistant.json
 # skill-creator eval workspaces（每次跑 skill eval 都会产出，不需要提交）

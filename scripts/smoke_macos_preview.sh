@@ -46,7 +46,7 @@ grep -F 'standalone 模式' "$temp/desktop.log"
 # Separately exercise browser selection and page control from the shipped Python.
 export BOSS_MAC_APP_HELPERS="$app/Contents/Helpers" BOSS_TAURI_STANDALONE=1
 export BOSS_CHROME_PROFILE="$temp/browser-profile"
-"$app/Contents/Resources/bin/python3" - "$flavor" <<'PY'
+"$app/Contents/Resources/bin/python3" -I - "$flavor" <<'PY'
 import asyncio
 import os
 import sys

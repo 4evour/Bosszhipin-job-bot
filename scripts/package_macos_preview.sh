@@ -33,8 +33,21 @@ lipo -verify_arch arm64 "$helper/Contents/MacOS/Chromium"
 cp scripts/chromium-LICENSE.txt "$temp/full/Chromium-LICENSE.txt"
 printf '%s\n' "Chromium revision $browser. Third-party notices: chrome://credits in the bundled browser." > "$temp/full/Chromium-NOTICE.txt"
 
-# Sign the browser first; keep the outer app's embedded Python entitlements.
-codesign --force --deep --sign - "$helper"
+# Keep the original signature if valid. Otherwise sign nested code inside out.
+if ! codesign --verify --deep --strict "$helper" 2>/dev/null; then
+    framework="$helper/Contents/Frameworks/Chromium Framework.framework"
+    version_dir="$(find "$framework/Versions" -mindepth 1 -maxdepth 1 -type d | sort | head -1)"
+    test -n "$version_dir"
+    while IFS= read -r -d '' binary; do
+        codesign --force --sign - "$binary"
+    done < <(find "$version_dir" -type f \( -name '*.dylib' -o -name 'chrome_crashpad_handler' \) -print0)
+    while IFS= read -r -d '' component; do
+        codesign --force --sign - "$component"
+    done < <(find "$version_dir" -type d -name '*.app' -print0)
+    codesign --force --sign - "$framework"
+    codesign --force --sign - "$helper"
+fi
+codesign --verify --deep --strict "$helper"
 codesign --force --sign - --options runtime --entitlements src-tauri/entitlements.plist "$full_app"
 codesign --verify --deep --strict "$full_app"
 

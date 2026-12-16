@@ -2,6 +2,9 @@ name: macOS Preview
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - 'v*-mac-preview.*'
   pull_request:
     paths:
       - .github/workflows/macos-preview.yml
@@ -19,12 +22,14 @@ concurrency:
 
 jobs:
   arm64:
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'push' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 35
     env:
-      MAC_PREVIEW_VERSION: 0.2.1-mac-preview.1
+      MAC_PREVIEW_REF: ${{ github.event_name == 'push' && github.ref_name || 'v0.2.1-mac-preview.1' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -41,7 +46,10 @@ jobs:
       - name: Check Apple Silicon runner and prepare version
         run: |
           test "$(uname -m)" = arm64
-          uv run --no-project python scripts/set_version.py "$MAC_PREVIEW_VERSION"
+          version="${MAC_PREVIEW_REF#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-mac-preview\.[0-9]+$ ]]
+          uv run --no-project python scripts/set_version.py "$version"
+          echo "MAC_PREVIEW_VERSION=$version" >> "$GITHUB_ENV"
       - name: Build the lightweight and bundled-browser images
         run: bash scripts/package_macos_preview.sh "$MAC_PREVIEW_VERSION"
       - name: Verify mount, desktop startup and browser for both images
@@ -57,3 +65,51 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  publish:
+    if: github.event_name == 'push'
+    needs: arm64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64-preview
+          path: preview
+      - name: Prepare release notes and verify both assets
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version="${REF_NAME#v}"
+          lite="preview/BOSS-Zhipin-Helper-${version}-macOS-arm64-lite.dmg"
+          full="preview/BOSS-Zhipin-Helper-${version}-macOS-arm64-full.dmg"
+          test -s "$lite"
+          test -s "$full"
+          (cd preview && sha256sum -- *.dmg > SHA256SUMS.txt)
+          cat > notes.md <<'EOF'
+          ## Apple 芯片 Mac 测试版（ARM64）
+
+          只需下载一个 `.dmg`，打开后将 **BOSS Zhipin Helper** 拖进「应用程序」。
+
+          - **轻量版 `-lite.dmg`**：适合已安装 Chrome 或 Edge 的用户。
+          - **内置浏览器版 `-full.dmg`**：没有 Chrome 或 Edge 时，工具会打开自带的 Chromium，无需额外安装浏览器。不会替换 Safari 或更改系统默认浏览器。
+
+          这是预发布版，不支持 Intel Mac，不接管 Safari。安装包采用临时签名，未通过 Apple 公证；macOS 可能阻止首次打开，请勿关闭系统安全保护。内置 Chromium 随应用版本更新，不适合作为日常浏览器。
+
+          已在 GitHub Actions 的 ARM64 macOS 上验证挂载、应用进程启动，以及浏览器打开并读取本地测试页。真实 BOSS 账号扫码后的完整流程和从互联网下载后的系统提示尚未实测。
+          EOF
+          printf '\n下载大小（MB）：轻量版 **%s**；内置版 **%s**。\n' \
+            "$(awk -v bytes="$(stat -c %s "$lite")" 'BEGIN {printf "%.1f", bytes / 1000000}')" \
+            "$(awk -v bytes="$(stat -c %s "$full")" 'BEGIN {printf "%.1f", bytes / 1000000}')" >> notes.md
+      - name: Publish the validated macOS pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }} Apple 芯片 Mac 测试版
+          body_path: notes.md
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: true
+          files: |
+            preview/*.dmg
+            preview/SHA256SUMS.txt
