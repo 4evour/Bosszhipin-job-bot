@@ -4,9 +4,9 @@ set -euo pipefail
 dmg="${1:?DMG required}"
 flavor="${2:?lite or full required}"
 [[ "$flavor" == lite || "$flavor" == full ]]
-temp="$(mktemp -d)"
-# On macOS TMPDIR may start with /var, a symlink Tauri rejects in current_exe().
-temp="$(cd "$temp" && pwd -P)"
+browser_report="${3:-}"
+# Give Tauri a physical path and keep the temporary browser profile path short.
+temp="$(mktemp -d /private/tmp/boss-smoke.XXXXXX)"
 printf '\n==> Testing %s installer: %s\n' "$flavor" "$dmg"
 mount="$temp/mount"
 app_pid=""
@@ -49,7 +49,7 @@ grep -F 'standalone 模式' "$temp/desktop.log"
 # Separately exercise browser selection and page control from the shipped Python.
 export BOSS_MAC_APP_HELPERS="$app/Contents/Helpers" BOSS_TAURI_STANDALONE=1
 export BOSS_CHROME_PROFILE="$temp/browser-profile"
-"$app/Contents/Resources/bin/python3" -I - "$flavor" <<'PY'
+if "$app/Contents/Resources/bin/python3" -I - "$flavor" <<'PY'
 import asyncio
 import os
 import sys
@@ -69,6 +69,7 @@ async def main():
     else:
         browser, executable = browser_choice.select_browser("auto")
         assert browser in {"chrome", "edge"}
+    print(f"Testing browser: {browser} ({executable})", flush=True)
     try:
         await finding_jobs._open_selected_browser(
             "data:text/html,<title>BOSS macOS smoke test</title>", browser, executable
@@ -81,3 +82,17 @@ async def main():
 
 asyncio.run(asyncio.wait_for(main(), timeout=90))
 PY
+then
+    browser_status=passed
+else
+    browser_status=failed
+    echo "Browser smoke test did not pass for $flavor" >&2
+fi
+
+# Without a report path, the script remains strict. A public experimental build
+# can record the browser result, but checks above this block must still pass.
+if [[ -n "$browser_report" ]]; then
+    printf '%s\n' "$browser_status" > "$browser_report"
+else
+    [[ "$browser_status" == passed ]]
+fi
