@@ -85,7 +85,7 @@ export const ipc = {
   stopRun: () => pyInvoke<{ status: string }>("stop_run", {}),
   shutdownBrowser: () => pyInvoke<{ status: string }>("shutdown_browser", {}),
   openManualBrowser: (browser: BrowserChoice) =>
-    pyInvoke<BrowserPageState & { browser: Exclude<BrowserChoice, "auto"> }>("open_manual_browser", { browser }),
+    pyInvoke<BrowserPageState & { browser: Exclude<BrowserChoice, "auto"> | "chromium" }>("open_manual_browser", { browser }),
   listProfiles: () => pyInvoke<{ profiles: ProfileSummary[] }>("list_profiles", {}),
   getProfile: (name: string) => pyInvoke<LoadedProfile>("get_profile", { name }),
   saveProfile: (name: string, data: ProfileData) =>

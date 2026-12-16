@@ -91,7 +91,7 @@ jobs:
               exit 1
             fi
           done
-          if git ls-files | grep -qE "^chrome_profile(-edge)?/|^vectorstores/|^logs/"; then
+          if git ls-files | grep -qE "^chrome_profile(-(edge|chromium))?/|^vectorstores/|^logs/"; then
             echo "❌ 仓库里追踪了 chrome_profile/ vectorstores/ logs/ 之一，应该都在 .gitignore"
             exit 1
           fi

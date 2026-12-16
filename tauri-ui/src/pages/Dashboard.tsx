@@ -386,7 +386,7 @@ export default function Dashboard() {
                     setBrowserStatus(null);
                   }}>
                   <option value="auto">{t("browser.auto")}</option>
-                  {/Windows/i.test(navigator.userAgent) && <option value="edge">{t("browser.edge")}</option>}
+                  {/Windows|Macintosh/i.test(navigator.userAgent) && <option value="edge">{t("browser.edge")}</option>}
                   <option value="chrome">{t("browser.chrome")}</option>
                 </select>
               </Field>

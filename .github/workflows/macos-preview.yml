@@ -1,0 +1,59 @@
+name: macOS Preview
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/macos-preview.yml
+      - scripts/**
+      - src-tauri/**
+      - src/**
+      - tauri-ui/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm64:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      MAC_PREVIEW_VERSION: 0.2.1-mac-preview.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: tauri-ui/pnpm-lock.yaml
+      - name: Check Apple Silicon runner and prepare version
+        run: |
+          test "$(uname -m)" = arm64
+          uv run --no-project python scripts/set_version.py "$MAC_PREVIEW_VERSION"
+      - name: Build the lightweight and bundled-browser images
+        run: bash scripts/package_macos_preview.sh "$MAC_PREVIEW_VERSION"
+      - name: Verify mount, desktop startup and browser for both images
+        run: |
+          for flavor in lite full; do
+            bash scripts/smoke_macos_preview.sh "dist/macos-arm64-preview/BOSS-Zhipin-Helper-${MAC_PREVIEW_VERSION}-macOS-arm64-${flavor}.dmg" "$flavor"
+          done
+      - name: Upload verified preview images
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-preview
+          path: dist/macos-arm64-preview/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

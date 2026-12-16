@@ -44,12 +44,21 @@
 2. 在工具打开的窗口扫码登录，再到网页选择城市和岗位。两个浏览器分别保存登录状态。
 3. 回到工具，选择「扫描岗位」并点击「开始运行」。该模式只记录匹配岗位。
 
+### Apple 芯片 Mac 测试版（ARM64）
+
+在 [GitHub Releases](https://github.com/4evour/Bosszhipin-job-bot/releases) 找到标为 **Pre-release** 的 Mac 测试版。只需从两个 `.dmg` 中选一个：
+
+- **`-lite.dmg`（轻量版）**：适合已经装了 Chrome 或 Edge 的用户。
+- **`-full.dmg`（内置浏览器版）**：如果电脑只有 Safari，工具可启动自带的 Chromium，无需另外安装浏览器。已有 Chrome 或 Edge 时优先复用，不改变系统默认浏览器。
+
+打开磁盘映像，把 **BOSS Zhipin Helper** 拖到「应用程序」。测试版未经过 Apple 公证，macOS 可能阻止首次打开；请勿关闭系统安全保护。本次不支持 Intel Mac，也不会控制 Safari。
+
 ### 从源码运行
 
 #### 环境要求
 
 - Python >= 3.11
-- Windows 界面支持 Edge 和 Chrome。命令行和其他平台使用 Chrome
+- Windows 和 macOS 界面支持 Edge 和 Chrome；命令行和 Linux 使用 Chrome
 - [uv](https://docs.astral.sh/uv/)
 - Windows / macOS / Linux
 
