@@ -38,7 +38,7 @@
 
 ### Windows 安装包（64 位）
 
-正式发布后，在 [GitHub Releases](https://github.com/4evour/Bosszhipin-job-bot/releases) 下载 `*-setup.exe` 并双击安装，再从开始菜单打开 **BOSS Zhipin Helper**。
+在 [GitHub Releases](https://github.com/4evour/Bosszhipin-job-bot/releases/latest) 下载 `BOSS-Zhipin-Helper-*-x64-setup.exe` 并双击安装，再从开始菜单打开 **BOSS Zhipin Helper**。安装包已包含运行环境，不需要单独安装 Python。
 
 1. 点击「打开 BOSS 页面」。自动选择优先使用受支持的系统默认浏览器，其次尝试 Edge，再尝试 Chrome。也可以手动选择。
 2. 在工具打开的窗口扫码登录，再到网页选择城市和岗位。两个浏览器分别保存登录状态。
