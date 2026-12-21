@@ -34,6 +34,10 @@ fn main() -> Result<Infallible, Box<dyn Error>> {
             .map_err(|err| format!("failed to get resource dir: {err}"))?;
         // 去掉 Windows UNC 前缀 \\?\，Python 那边不认
         let resource_dir = simplified(&resource_dir).to_owned();
+        #[cfg(target_os = "macos")]
+        if let Some(contents) = resource_dir.parent() {
+            std::env::set_var("BOSS_MAC_APP_HELPERS", contents.join("Helpers"));
+        }
         PythonInterpreterEnv::Standalone(resource_dir.into())
     };
 
