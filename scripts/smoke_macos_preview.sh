@@ -53,6 +53,7 @@ if "$app/Contents/Resources/bin/python3" -I - "$flavor" <<'PY'
 import asyncio
 import os
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -79,6 +80,30 @@ async def main():
         print(f"Browser launched and responded: {browser}")
     finally:
         await finding_jobs.shutdown()
+
+    if sys.argv[1] == "lite":
+        # Simulate a cold start slower than nodriver's built-in (~3s) CDP window.
+        # The old retry logic killed the browser and relaunched it 3 times before
+        # it had a chance to open the debugging port. Let the wrapper sleep 6s,
+        # then exec the real browser with the exact same arguments.
+        wrapper = Path(tempfile.mkdtemp(prefix="boss-slow-browser.")) / "slow-browser.sh"
+        wrapper.write_text(
+            "#!/bin/sh\n/bin/sleep 6\n" f'exec "{executable}" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        print(f"Testing 6s-delayed browser start: {browser}", flush=True)
+        try:
+            await finding_jobs._open_selected_browser(
+                "data:text/html,<title>BOSS macOS slow-start test</title>",
+                browser,
+                str(wrapper),
+            )
+            tab = finding_jobs.get_tab()
+            assert tab is not None and await tab.evaluate("document.title") == "BOSS macOS slow-start test"
+            print(f"Slow-start browser launched and responded: {browser}", flush=True)
+        finally:
+            await finding_jobs.shutdown()
 
 asyncio.run(asyncio.wait_for(main(), timeout=90))
 PY

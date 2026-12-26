@@ -22,6 +22,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.request
 
 import nodriver as uc
 from nodriver import Config
@@ -39,6 +41,15 @@ CHROME_PROFILE_DIR = os.path.abspath(
 _browser: uc.Browser | None = None
 _tab: uc.Tab | None = None
 _browser_name: str | None = None
+
+# nodriver 0.48/0.50 的 Browser.start() 只做 5 次 HTTP 探测（约 3 秒）就抛
+# "Failed to connect to browser"。macOS 冷启动 Chrome/Edge 经常更久；这里自己
+# 启动浏览器并给它更长的就绪窗口，而不是失败就立刻杀进程重来。
+_BROWSER_START_TIMEOUT = 20.0
+_BROWSER_START_ATTEMPTS = 2
+_BROWSER_RETRY_DELAY = 1.5
+_CDP_POLL_INTERVAL = 0.25
+_STDERR_TAIL_CHARS = 1500
 
 
 @dataclass(frozen=True)
@@ -256,26 +267,154 @@ def _reap_profile_chrome(profile_dir: str) -> None:
     _clear_singleton_locks(profile_dir)
 
 
-async def _start_browser_with_retry(config: Config, attempts: int = 3) -> uc.Browser:
-    """启动并连上 Chrome，失败重试。
+def _read_cdp_version(host: str, port: int, timeout: float = 1.0) -> dict | None:
+    """同步探测 Chrome DevTools Protocol 的 ``/json/version``。"""
+    try:
+        with urllib.request.urlopen(
+            f"http://{host}:{port}/json/version", timeout=timeout
+        ) as response:
+            info = json.loads(response.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001 — 端口没开/超时/JSON 不完整都算「还没就绪」
+        return None
+    if isinstance(info, dict) and info.get("webSocketDebuggerUrl"):
+        return info
+    return None
 
-    新版 Chrome（如 149）+ 新 macOS 冷启动时，CDP 端口起得慢，nodriver 第一次连
-    经常 timeout 报 "Failed to connect to browser"，但 Chrome 其实已经起来了 →
-    变孤儿占住 profile。所以每次失败都先 reap（杀掉这次起的、没连上的 Chrome +
-    清锁），再退避重试。
-    """
-    last_err: Exception | None = None
-    for i in range(1, attempts + 1):
+
+async def _cdp_ready(host: str, port: int) -> bool:
+    """不阻塞事件循环地问一次 CDP 是否已经可以连接。"""
+    return await asyncio.to_thread(_read_cdp_version, host, port, 1.0) is not None
+
+
+async def _wait_for_cdp_ready(
+    host: str,
+    port: int,
+    process: asyncio.subprocess.Process,
+    timeout: float,
+) -> bool:
+    """在 ``timeout`` 秒内轮询 CDP；浏览器进程提前退出时立即放弃。"""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        if process.returncode is not None:
+            return False
+        if await _cdp_ready(host, port):
+            return True
+        if loop.time() >= deadline:
+            return False
+        await asyncio.sleep(_CDP_POLL_INTERVAL)
+
+
+def _process_stderr_text(handle) -> str:
+    """读取临时文件里的浏览器 stderr（只用于启动失败时的诊断）。"""
+    try:
+        handle.flush()
+        handle.seek(0)
+        return handle.read().decode("utf-8", "replace").strip()
+    except Exception:  # noqa: BLE001 — 诊断信息读不到不应该盖住原始异常
+        return ""
+
+
+async def _stop_process(process: asyncio.subprocess.Process) -> None:
+    """结束本次启动出来、但还没被 nodriver 接管的浏览器进程。"""
+    if process.returncode is not None:
+        return
+    try:
+        process.terminate()
+    except ProcessLookupError:
+        return
+    try:
+        await asyncio.wait_for(process.wait(), timeout=5)
+    except asyncio.TimeoutError:
         try:
-            return await uc.start(config=config)
-        except Exception as e:  # noqa: BLE001
-            last_err = e
-            log.warning("浏览器启动/连接失败（第 %d/%d 次）：%s", i, attempts, e)
-            _reap_profile_chrome(config.user_data_dir)
-            if i < attempts:
-                await asyncio.sleep(2.0 * i)
-    assert last_err is not None
-    raise last_err
+            process.kill()
+        except ProcessLookupError:
+            pass
+        await process.wait()
+
+
+async def _start_browser_with_retry(
+    config: Config,
+    attempts: int | None = None,
+    startup_timeout: float | None = None,
+    retry_delay: float | None = None,
+) -> uc.Browser:
+    """启动浏览器并等 CDP 就绪，再让 nodriver 连接。
+
+    不直接让 ``uc.start(config)`` 负责启动，是因为 nodriver 0.48/0.50 的
+    ``Browser.start()`` 只轮询约 3 秒（5 次 HTTP 探测、间隔 0.5s）就抛
+    "Failed to connect to browser"。macOS 冷启动 Chrome/Edge（首次创建 profile、
+    Gatekeeper 校验）经常超过这个窗口。
+
+    旧逻辑失败后立刻 ``pkill`` 再重试，慢机器上会把自己刚启动、其实还在初始化
+    的浏览器连续杀掉 3 次：用户看到窗口反复闪一下就没了，最后收到那段通用
+    报错。现在进程只要还活着就继续等；只有进程退出或确实超时才回收并重试。
+    """
+    total_attempts = attempts if attempts is not None else _BROWSER_START_ATTEMPTS
+    timeout = startup_timeout if startup_timeout is not None else _BROWSER_START_TIMEOUT
+    delay = retry_delay if retry_delay is not None else _BROWSER_RETRY_DELAY
+    executable = str(config.browser_executable_path)
+    if not os.path.isfile(executable):
+        raise FileNotFoundError(f"浏览器可执行文件不存在：{executable}")
+
+    config.host = config.host or "127.0.0.1"
+    config.port = config.port or uc.util.free_port()
+    last_failure = ""
+    for attempt in range(1, total_attempts + 1):
+        stderr = None
+        process: asyncio.subprocess.Process | None = None
+        try:
+            stderr = tempfile.TemporaryFile()
+            process = await asyncio.create_subprocess_exec(
+                executable,
+                *config(),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=stderr,
+                close_fds=os.name != "nt",
+            )
+            if await _wait_for_cdp_ready(config.host, config.port, process, timeout):
+                # host/port 都已设置时 nodriver 不会再启动浏览器，只会连接它。
+                browser = await uc.start(config=config)
+                browser._process = process
+                browser._process_pid = process.pid
+                process = None  # 生命周期交给 Browser.stop()/nodriver 管理
+                return browser
+            if process.returncode is None:
+                last_failure = f"等待 {timeout:g} 秒后浏览器调试端口仍未就绪"
+            else:
+                last_failure = f"浏览器进程提前退出（exit code {process.returncode}）"
+        except Exception as e:  # noqa: BLE001 — 汇总后转成带 stderr 的可诊断错误
+            last_failure = f"{type(e).__name__}: {e}"
+        finally:
+            if process is not None:
+                await _stop_process(process)
+                _reap_profile_chrome(config.user_data_dir)
+            stderr_text = _process_stderr_text(stderr) if stderr is not None else ""
+            if stderr is not None:
+                stderr.close()
+
+        if stderr_text:
+            last_failure += (
+                "\n浏览器 stderr 末尾：\n"
+                + stderr_text[-_STDERR_TAIL_CHARS:]
+            )
+        log.warning(
+            "浏览器启动失败（第 %d/%d 次，%s）：%s",
+            attempt,
+            total_attempts,
+            executable,
+            last_failure,
+        )
+        if attempt < total_attempts:
+            await asyncio.sleep(delay * attempt)
+
+    raise RuntimeError(
+        f"浏览器启动失败：{executable}\n"
+        f"配置目录：{config.user_data_dir}\n"
+        f"{last_failure}\n"
+        "请确认浏览器能手动打开；若系统有首次运行/权限/企业策略提示，请先处理后再点「打开 BOSS 页面」。"
+    )
 
 
 async def open_browser_with_options(url: str, browser: str) -> None:
