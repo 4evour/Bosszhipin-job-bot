@@ -49,11 +49,11 @@ grep -F 'standalone 模式' "$temp/desktop.log"
 # Separately exercise browser selection and page control from the shipped Python.
 export BOSS_MAC_APP_HELPERS="$app/Contents/Helpers" BOSS_TAURI_STANDALONE=1
 export BOSS_CHROME_PROFILE="$temp/browser-profile"
-if "$app/Contents/Resources/bin/python3" -I - "$flavor" <<'PY'
+if "$app/Contents/Resources/bin/python3" -I - "$flavor" "$temp" <<'PY'
 import asyncio
 import os
+import shlex
 import sys
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -92,9 +92,12 @@ async def main():
         except FileNotFoundError:
             print("Microsoft Edge not installed; skipping Edge slow-start test", flush=True)
     for target_browser, target_executable in slow_targets:
-        wrapper = Path(tempfile.mkdtemp(prefix="boss-slow-browser.")) / f"slow-{target_browser}.sh"
+        wrapper_dir = Path(sys.argv[2]) / f"slow-{target_browser}"
+        wrapper_dir.mkdir(parents=True, exist_ok=True)
+        wrapper = wrapper_dir / f"slow-{target_browser}.sh"
         wrapper.write_text(
-            "#!/bin/sh\n/bin/sleep 6\n" f'exec "{target_executable}" "$@"\n',
+            "#!/bin/sh\n/bin/sleep 6\n"
+            f"exec {shlex.quote(target_executable)} \"$@\"\n",
             encoding="utf-8",
         )
         wrapper.chmod(0o755)

@@ -358,12 +358,18 @@ async def _start_browser_with_retry(
         raise FileNotFoundError(f"浏览器可执行文件不存在：{executable}")
 
     config.host = config.host or "127.0.0.1"
-    config.port = config.port or uc.util.free_port()
+    fixed_port = config.port
     last_failure = ""
+    last_exception: Exception | None = None
     for attempt in range(1, total_attempts + 1):
         stderr = None
         process: asyncio.subprocess.Process | None = None
+        stderr_text = ""
+        last_exception = None
         try:
+            # 每次重试都换一个探测端口，避免上一轮的端口被别的进程占走。
+            if not fixed_port:
+                config.port = uc.util.free_port()
             stderr = tempfile.TemporaryFile()
             process = await asyncio.create_subprocess_exec(
                 executable,
@@ -371,11 +377,12 @@ async def _start_browser_with_retry(
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=stderr,
-                close_fds=os.name != "nt",
             )
             if await _wait_for_cdp_ready(config.host, config.port, process, timeout):
                 # host/port 都已设置时 nodriver 不会再启动浏览器，只会连接它。
                 browser = await uc.start(config=config)
+                # nodriver 0.48/0.50 的 Browser.stop() 通过这两个私有字段结束子进程；
+                # 升级 nodriver 时要复核，否则 shutdown 可能留下孤儿浏览器。
                 browser._process = process
                 browser._process_pid = process.pid
                 process = None  # 生命周期交给 Browser.stop()/nodriver 管理
@@ -386,13 +393,18 @@ async def _start_browser_with_retry(
                 last_failure = f"浏览器进程提前退出（exit code {process.returncode}）"
         except Exception as e:  # noqa: BLE001 — 汇总后转成带 stderr 的可诊断错误
             last_failure = f"{type(e).__name__}: {e}"
+            last_exception = e
         finally:
-            if process is not None:
-                await _stop_process(process)
-                _reap_profile_chrome(config.user_data_dir)
-            stderr_text = _process_stderr_text(stderr) if stderr is not None else ""
-            if stderr is not None:
-                stderr.close()
+            # 即使清理期间任务被取消，也要清临时文件并回收该 profile 的进程。
+            try:
+                if process is not None:
+                    await _stop_process(process)
+            finally:
+                if process is not None:
+                    _reap_profile_chrome(config.user_data_dir)
+                if stderr is not None:
+                    stderr_text = _process_stderr_text(stderr)
+                    stderr.close()
 
         if stderr_text:
             last_failure += (
@@ -409,12 +421,15 @@ async def _start_browser_with_retry(
         if attempt < total_attempts:
             await asyncio.sleep(delay * attempt)
 
-    raise RuntimeError(
+    error = RuntimeError(
         f"浏览器启动失败：{executable}\n"
         f"配置目录：{config.user_data_dir}\n"
         f"{last_failure}\n"
         "请确认浏览器能手动打开；若系统有首次运行/权限/企业策略提示，请先处理后再点「打开 BOSS 页面」。"
     )
+    if last_exception is not None:
+        raise error from last_exception
+    raise error
 
 
 async def open_browser_with_options(url: str, browser: str) -> None:

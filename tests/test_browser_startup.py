@@ -155,9 +155,12 @@ def test_start_browser_retries_after_early_exit(monkeypatch, tmp_path):
     second = _FakeProcess(pid=22)
     created = iter([first, second])
     waits = iter([False, True])
+    ports = iter([1111, 2222])
+    created_ports: list[str] = []
     reaped: list[str] = []
 
     async def fake_create(*args, **kwargs):
+        created_ports.append(next(arg for arg in args if arg.startswith("--remote-debugging-port=")))
         return next(created)
 
     async def fake_ready(*args):
@@ -168,6 +171,7 @@ def test_start_browser_retries_after_early_exit(monkeypatch, tmp_path):
 
     monkeypatch.setattr(finding_jobs.asyncio, "create_subprocess_exec", fake_create)
     monkeypatch.setattr(finding_jobs, "_wait_for_cdp_ready", fake_ready)
+    monkeypatch.setattr(finding_jobs.uc.util, "free_port", lambda: next(ports))
     monkeypatch.setattr(
         finding_jobs, "_reap_profile_chrome", lambda profile: reaped.append(profile)
     )
@@ -181,6 +185,10 @@ def test_start_browser_retries_after_early_exit(monkeypatch, tmp_path):
 
     assert browser._process is second
     assert browser._process_pid == 22
+    assert created_ports == [
+        "--remote-debugging-port=1111",
+        "--remote-debugging-port=2222",
+    ]
     assert reaped == [config.user_data_dir]
 
 
