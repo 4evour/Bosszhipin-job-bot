@@ -81,27 +81,33 @@ async def main():
     finally:
         await finding_jobs.shutdown()
 
-    if sys.argv[1] == "lite":
-        # Simulate a cold start slower than nodriver's built-in (~3s) CDP window.
-        # The old retry logic killed the browser and relaunched it 3 times before
-        # it had a chance to open the debugging port. Let the wrapper sleep 6s,
-        # then exec the real browser with the exact same arguments.
-        wrapper = Path(tempfile.mkdtemp(prefix="boss-slow-browser.")) / "slow-browser.sh"
+    # Simulate a cold start slower than nodriver's built-in (~3s) CDP window.
+    # The old retry logic killed the browser and relaunched it 3 times before
+    # it had a chance to open the debugging port. Let the wrapper sleep 6s,
+    # then exec the real browser with the exact same arguments.
+    slow_targets = [(browser, executable)]
+    if sys.argv[1] == "lite" and browser != "edge":
+        try:
+            slow_targets.append(browser_choice.select_browser("edge"))
+        except FileNotFoundError:
+            print("Microsoft Edge not installed; skipping Edge slow-start test", flush=True)
+    for target_browser, target_executable in slow_targets:
+        wrapper = Path(tempfile.mkdtemp(prefix="boss-slow-browser.")) / f"slow-{target_browser}.sh"
         wrapper.write_text(
-            "#!/bin/sh\n/bin/sleep 6\n" f'exec "{executable}" "$@"\n',
+            "#!/bin/sh\n/bin/sleep 6\n" f'exec "{target_executable}" "$@"\n',
             encoding="utf-8",
         )
         wrapper.chmod(0o755)
-        print(f"Testing 6s-delayed browser start: {browser}", flush=True)
+        print(f"Testing 6s-delayed browser start: {target_browser} ({target_executable})", flush=True)
         try:
             await finding_jobs._open_selected_browser(
                 "data:text/html,<title>BOSS macOS slow-start test</title>",
-                browser,
+                target_browser,
                 str(wrapper),
             )
             tab = finding_jobs.get_tab()
             assert tab is not None and await tab.evaluate("document.title") == "BOSS macOS slow-start test"
-            print(f"Slow-start browser launched and responded: {browser}", flush=True)
+            print(f"Slow-start browser launched and responded: {target_browser}", flush=True)
         finally:
             await finding_jobs.shutdown()
 
