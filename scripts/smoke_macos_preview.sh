@@ -49,9 +49,10 @@ grep -F 'standalone 模式' "$temp/desktop.log"
 # Separately exercise browser selection and page control from the shipped Python.
 export BOSS_MAC_APP_HELPERS="$app/Contents/Helpers" BOSS_TAURI_STANDALONE=1
 export BOSS_CHROME_PROFILE="$temp/browser-profile"
-if "$app/Contents/Resources/bin/python3" -I - "$flavor" <<'PY'
+if "$app/Contents/Resources/bin/python3" -I - "$flavor" "$temp" <<'PY'
 import asyncio
 import os
+import shlex
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -79,6 +80,39 @@ async def main():
         print(f"Browser launched and responded: {browser}")
     finally:
         await finding_jobs.shutdown()
+
+    # Simulate a cold start slower than nodriver's built-in (~3s) CDP window.
+    # The old retry logic killed the browser and relaunched it 3 times before
+    # it had a chance to open the debugging port. Let the wrapper sleep 6s,
+    # then exec the real browser with the exact same arguments.
+    slow_targets = [(browser, executable)]
+    if sys.argv[1] == "lite" and browser != "edge":
+        try:
+            slow_targets.append(browser_choice.select_browser("edge"))
+        except FileNotFoundError:
+            print("Microsoft Edge not installed; skipping Edge slow-start test", flush=True)
+    for target_browser, target_executable in slow_targets:
+        wrapper_dir = Path(sys.argv[2]) / f"slow-{target_browser}"
+        wrapper_dir.mkdir(parents=True, exist_ok=True)
+        wrapper = wrapper_dir / f"slow-{target_browser}.sh"
+        wrapper.write_text(
+            "#!/bin/sh\n/bin/sleep 6\n"
+            f"exec {shlex.quote(target_executable)} \"$@\"\n",
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        print(f"Testing 6s-delayed browser start: {target_browser} ({target_executable})", flush=True)
+        try:
+            await finding_jobs._open_selected_browser(
+                "data:text/html,<title>BOSS macOS slow-start test</title>",
+                target_browser,
+                str(wrapper),
+            )
+            tab = finding_jobs.get_tab()
+            assert tab is not None and await tab.evaluate("document.title") == "BOSS macOS slow-start test"
+            print(f"Slow-start browser launched and responded: {target_browser}", flush=True)
+        finally:
+            await finding_jobs.shutdown()
 
 asyncio.run(asyncio.wait_for(main(), timeout=90))
 PY

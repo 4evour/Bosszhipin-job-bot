@@ -72,7 +72,8 @@ jobs:
             core.setOutput('head_sha', pullRequest.head.sha);
 
       - name: Run OpenCodeReview
-        uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
+        # v1.14.14 + 4evour backport accepting both 40- and 64-hex head SHAs when publishing.
+        uses: 4evour/open-code-review@9e1e4fc90b26613d91fd0b238d48d9494c92cb03
         with:
           ocr_version: '1.14.14'
           llm_url: https://opencode.ai/inference/go/v1/chat/completions
