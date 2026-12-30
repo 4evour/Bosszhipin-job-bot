@@ -27,12 +27,8 @@ export function isTauriIpcUrl(input: RequestInfo | URL): boolean {
 }
 
 type FetchLike = typeof fetch;
-type RetryMarkedFetch = FetchLike & { __tauriIpcFetchRetryInstalled?: boolean };
+type RetryMarkedFetch = FetchLike & { __tauriIpcFetchRetryUninstall?: () => void };
 export type FetchTarget = { fetch: FetchLike };
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function isAbortError(error: unknown): boolean {
   return (
@@ -42,23 +38,50 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+function abortReason(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function hasReplayableBody(input: RequestInfo | URL, init?: RequestInit): boolean {
+  // Request 每次尝试前会 clone()，body 可重放；init.body 的流消费一次就没了。
+  if (typeof Request !== "undefined" && input instanceof Request) return true;
+  return typeof ReadableStream === "undefined" || !(init?.body instanceof ReadableStream);
+}
+
 /** 给全局 fetch 包一层 IPC 瞬时失败重试；返回卸载函数（主要给测试用）。 */
 export function installIpcFetchRetry(
   options: { target?: FetchTarget; delaysMs?: readonly number[] } = {},
 ): () => void {
   const target = options.target ?? (globalThis as unknown as FetchTarget);
   const currentFetch = target.fetch as RetryMarkedFetch;
-  // 入口可能被 Vite HMR 重新执行；已装过就直接复用，避免重试层层层叠加。
-  if (currentFetch.__tauriIpcFetchRetryInstalled) {
-    return () => {};
-  }
+  // 入口可能被 Vite HMR 重新执行；先卸掉旧包装再装新的，避免重试层层叠加。
+  currentFetch.__tauriIpcFetchRetryUninstall?.();
 
   const delays = options.delaysMs ?? IPC_RETRY_DELAYS_MS;
   const originalFetch = target.fetch;
   const boundOriginal = originalFetch.bind(target);
 
   const wrapped = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const isIpc = isTauriIpcUrl(input);
+    const canRetry = isTauriIpcUrl(input) && hasReplayableBody(input, init);
     // 只有 Request 会消费 body；每次尝试都要拿新 clone，否则重试必报
     // "Body has already been consumed"。
     const makeAttemptInput = () =>
@@ -69,16 +92,25 @@ export function installIpcFetchRetry(
       try {
         return await boundOriginal(attemptInput, init);
       } catch (error) {
-        if (!isIpc || isAbortError(error) || attempt >= delays.length) throw error;
-        await sleep(delays[attempt]);
+        if (!canRetry || isAbortError(error)) throw error;
+        if (attempt >= delays.length) {
+          console.warn(
+            `[ipc] fetch failed after ${attempt + 1} attempts; Tauri will fall back to postMessage`,
+            error,
+          );
+          throw error;
+        }
+        await sleep(delays[attempt], init?.signal ?? undefined);
         attempt += 1;
       }
     }
   }) as RetryMarkedFetch;
-  wrapped.__tauriIpcFetchRetryInstalled = true;
 
-  target.fetch = wrapped;
-  return () => {
+  const uninstall = () => {
     if (target.fetch === wrapped) target.fetch = originalFetch;
+    delete wrapped.__tauriIpcFetchRetryUninstall;
   };
+  wrapped.__tauriIpcFetchRetryUninstall = uninstall;
+  target.fetch = wrapped;
+  return uninstall;
 }

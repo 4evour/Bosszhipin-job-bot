@@ -52,6 +52,7 @@ describe("installIpcFetchRetry", () => {
   });
 
   it("gives up after the configured retries and rethrows the last error", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const fetchMock = vi.fn().mockRejectedValue(new TypeError("still broken"));
     const target = targetWith(fetchMock);
     const uninstall = installIpcFetchRetry({ target, delaysMs: [0, 0] });
@@ -61,6 +62,8 @@ describe("installIpcFetchRetry", () => {
     );
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
     uninstall();
   });
 
@@ -98,21 +101,73 @@ describe("installIpcFetchRetry", () => {
     uninstall();
   });
 
-  it("is idempotent when installed more than once", async () => {
+  it("replaces an existing wrapper instead of stacking retries", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const target = targetWith(fetchMock);
+    installIpcFetchRetry({ target, delaysMs: [0] });
+    const secondUninstall = installIpcFetchRetry({ target, delaysMs: [0] });
+
+    await expect(target.fetch("http://ipc.localhost/plugin%3Apytauri%7Cpyfunc")).rejects.toThrow(
+      "Failed to fetch",
+    );
+
+    // 只有一层重试：初试 + 1 次重试；叠两层会变成 4 次请求。
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    secondUninstall();
+    expect(target.fetch).toBe(fetchMock);
+    warnSpy.mockRestore();
+  });
+
+  it("can be installed again after being uninstalled", async () => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValueOnce(new Response("ok"));
     const target = targetWith(fetchMock);
-    const firstUninstall = installIpcFetchRetry({ target, delaysMs: [0] });
-    const secondUninstall = installIpcFetchRetry({ target, delaysMs: [0] });
+    installIpcFetchRetry({ target, delaysMs: [0] })();
 
-    await target.fetch("http://ipc.localhost/plugin%3Apytauri%7Cpyfunc");
+    const uninstall = installIpcFetchRetry({ target, delaysMs: [0] });
+    await expect(target.fetch("http://ipc.localhost/x")).resolves.toBeInstanceOf(Response);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    secondUninstall();
-    firstUninstall();
+    uninstall();
     expect(target.fetch).toBe(fetchMock);
+  });
+
+  it("does not retry when init.body is a one-shot ReadableStream", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const target = targetWith(fetchMock);
+    const uninstall = installIpcFetchRetry({ target, delaysMs: [0] });
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("x"));
+        controller.close();
+      },
+    });
+
+    await expect(
+      target.fetch("http://ipc.localhost/plugin%3Apytauri%7Cpyfunc", { method: "POST", body }),
+    ).rejects.toThrow("Failed to fetch");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    uninstall();
+  });
+
+  it("stops waiting for a retry when the request is aborted", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const target = targetWith(fetchMock);
+    const uninstall = installIpcFetchRetry({ target, delaysMs: [200] });
+    const controller = new AbortController();
+
+    const pending = target.fetch("http://ipc.localhost/plugin%3Apytauri%7Cpyfunc", {
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 10);
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    uninstall();
   });
 
   it("passes a successful IPC request straight through", async () => {
