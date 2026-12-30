@@ -21,7 +21,7 @@ It no longer provides LLM-generated greetings, resume parsing, RAG, vector store
 ## Installers
 
 - **Windows 64-bit**: download `BOSS-Zhipin-Helper-*-x64-setup.exe` from the [latest GitHub Release](https://github.com/4evour/Bosszhipin-job-bot/releases/latest) and run the installer. The installer includes the runtime; you do not need to install Python separately.
-- **Apple Silicon Mac (ARM64, preview)**: find the **Pre-release** macOS build in [GitHub Releases](https://github.com/4evour/Bosszhipin-job-bot/releases). Choose `-lite.dmg` if Chrome or Edge is already installed, or `-full.dmg` for the bundled Chromium build. Open the disk image and drag **BOSS Zhipin Helper** into Applications. The preview is not notarized and does not support Intel Macs.
+- **Mac (Apple Silicon ARM64 and Intel x64, preview)**: find the **Pre-release** macOS build in [GitHub Releases](https://github.com/4evour/Bosszhipin-job-bot/releases). Choose the `.dmg` with `macOS-arm64` in its name on Apple Silicon, or `macOS-x64` on Intel (macOS 13 Ventura or later is required on Intel). For either architecture, choose `-lite.dmg` if Chrome or Edge is already installed, or `-full.dmg` for the bundled Chromium build. Open the disk image and drag **BOSS Zhipin Helper** into Applications. The preview is not notarized and does not take over Safari.
 
 ## Run from source
 
