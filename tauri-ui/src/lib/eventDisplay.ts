@@ -10,6 +10,8 @@ export type EventDisplay = {
   severity: EventSeverity;
 };
 
+const IMAGE_SEND_MODES = new Set(["image_only", "with_greeting"]);
+
 export function formatEventForDisplay(
   event: ProgressEvent,
   fallbackTime = "",
@@ -75,8 +77,7 @@ export function formatEventForDisplay(
       const imageMode = text(payload.image_mode);
       const imageFile = text(payload.image_file);
       const suffix = index ? ` #${index}` : "";
-      const hasImage =
-        imageMode === "image_only" || imageMode === "with_greeting";
+      const hasImage = IMAGE_SEND_MODES.has(imageMode);
       if (status === "sent" && hasImage) {
         const imageOnly = imageMode === "image_only";
         return view(
@@ -103,7 +104,8 @@ export function formatEventForDisplay(
         );
       }
       if (hasImage && status !== "sent" && status !== "dry_run") {
-        const reason = message || text(payload.error) || matchExplanation;
+        // match_explanation 是岗位命中规则，不是失败原因，不能作为失败兜底。
+        const reason = message || text(payload.error);
         return view(
           time,
           `${statusTitle(status)}${suffix}`,

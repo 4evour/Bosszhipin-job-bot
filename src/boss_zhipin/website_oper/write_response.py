@@ -110,6 +110,7 @@ def _jpeg_has_eoi(handle, size: int) -> bool:
 
 
 def _gif_has_trailer(handle, size: int) -> bool:
+    """按 GIF 块结构解析到 trailer；允许 trailer 之后附带任意尾随数据。"""
     # 头部 6 字节 + 逻辑屏幕描述符 7 字节必须存在，且宽高不能为 0。
     handle.seek(6)
     descriptor = handle.read(7)
@@ -119,9 +120,47 @@ def _gif_has_trailer(handle, size: int) -> bool:
     height = int.from_bytes(descriptor[2:4], "little")
     if width == 0 or height == 0:
         return False
-    handle.seek(max(13, size - 4096))
-    tail = handle.read(4096)
-    return tail.rstrip(b"\x00 \t\r\n").endswith(b";")
+    packed = descriptor[4]
+    if packed & 0x80:
+        global_table_size = 3 * (2 ** ((packed & 0x07) + 1))
+        if handle.tell() + global_table_size > size:
+            return False
+        handle.seek(global_table_size, 1)
+    while handle.tell() < size:
+        introducer = handle.read(1)
+        if not introducer:
+            return False
+        if introducer == b";":
+            return True
+        if introducer == b"!":
+            if not handle.read(1):  # extension label
+                return False
+        elif introducer == b",":
+            image_descriptor = handle.read(9)
+            if len(image_descriptor) < 9:
+                return False
+            image_packed = image_descriptor[8]
+            if image_packed & 0x80:
+                local_table_size = 3 * (2 ** ((image_packed & 0x07) + 1))
+                if handle.tell() + local_table_size > size:
+                    return False
+                handle.seek(local_table_size, 1)
+            if not handle.read(1):  # LZW minimum code size
+                return False
+        else:
+            return False
+        # 跳过后续数据子块，直到 0x00 终止块。
+        while True:
+            length_byte = handle.read(1)
+            if not length_byte:
+                return False
+            block_size = length_byte[0]
+            if block_size == 0:
+                break
+            if handle.tell() + block_size > size:
+                return False
+            handle.seek(block_size, 1)
+    return False
 
 
 def _looks_like_supported_send_image(path: Path) -> bool:

@@ -219,6 +219,10 @@ export default function Dashboard() {
 
   function resetImagePreview() {
     imageLoadTokenRef.current += 1;
+    // profile 回填或移除图片会让正在进行的旧上传失去当前代次；同时显式
+    // 释放其 busy 所有权，旧请求稍后结束也不能清掉新上传的忙碌态。
+    imageUploadTokenRef.current += 1;
+    setImageBusy(false);
     setImagePreview(null);
     setImageError(null);
   }

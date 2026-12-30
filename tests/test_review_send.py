@@ -1532,13 +1532,21 @@ def test_resolve_send_image_accepts_valid_trailing_data_and_rejects_truncation(
     )
     gif = tmp_path / "with-padding.gif"
     gif.write_bytes(
-        b"GIF89a" + b"\x01\x00\x01\x00\x80\x00\x00" + b"\x00" * 8 + b";" + b"\x00" * 12
+        b"GIF89a"
+        + b"\x01\x00\x01\x00\x80\x00\x00"
+        + b"\x00" * 6
+        + b";"
+        + b"trailing" * 800
     )
     truncated = tmp_path / "truncated.png"
     truncated.write_bytes(_png_bytes()[:-8])
     fake_gif = tmp_path / "zero-dimensions.gif"
     fake_gif.write_bytes(
         b"GIF89a" + b"\x00" * 7 + b"\x00" * 8 + b";" + b"\x00" * 8
+    )
+    truncated_gif = tmp_path / "truncated.gif"
+    truncated_gif.write_bytes(
+        b"GIF89a" + b"\x01\x00\x01\x00\x80\x00\x00" + b"\x00" * 6
     )
 
     monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "with_greeting")
@@ -1550,6 +1558,9 @@ def test_resolve_send_image_accepts_valid_trailing_data_and_rejects_truncation(
     with pytest.raises(RuntimeError, match="不是有效的 PNG/JPG/GIF"):
         write_response._resolve_send_image("with_greeting")
     monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(fake_gif))
+    with pytest.raises(RuntimeError, match="不是有效的 PNG/JPG/GIF"):
+        write_response._resolve_send_image("with_greeting")
+    monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(truncated_gif))
     with pytest.raises(RuntimeError, match="不是有效的 PNG/JPG/GIF"):
         write_response._resolve_send_image("with_greeting")
 
