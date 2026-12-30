@@ -43,6 +43,7 @@
 .venv/
 /vectorstores/
 /logs/
+/send_images/
 /chrome_profile/
 /chrome_profile-*/
 /profiles/111.yml

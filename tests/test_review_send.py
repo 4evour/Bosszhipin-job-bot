@@ -996,3 +996,394 @@ def test_auto_send_policy_matches_title_not_description():
     assert policy.match(title="AI应用开发实习", description="岗位职责：RAG")[0] is True
     assert policy.match(title="后端开发", description="岗位职责：实习生")[0] is False
     assert policy.match(title="销售实习", description="岗位职责：后端开发")[0] is False
+
+
+# ---------- 发送图片模式 ----------
+
+
+def _write_test_image(tmp_path, name: str = "resume.png"):
+    image = tmp_path / name
+    image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+    return image
+
+
+def test_auto_image_mode_sends_greeting_then_image(monkeypatch, tmp_path):
+    async def scenario():
+        calls: list[tuple[str, str]] = []
+        sent: list[str] = []
+        sleeps: list[float] = []
+        events: list[tuple[str, dict]] = []
+        audits: list[dict] = []
+        image = _write_test_image(tmp_path)
+        sent_log = tmp_path / "sent.jsonl"
+
+        async def get_jd(index: int):
+            return "深圳 后端开发实习 Go" if index == 1 else None
+
+        async def record_text(text: str):
+            calls.append(("text", text))
+            sent.append(text)
+
+        async def record_image(path: str):
+            calls.append(("image", path))
+
+        async def record_resume(*args, **kwargs):
+            calls.append(("resume", ""))
+            return False
+
+        monkeypatch.setenv("BOSS_AUTO_SEND_FIXED_GREETING", "1")
+        monkeypatch.setenv("BOSS_FIXED_GREETING", FIXED_GREETING)
+        monkeypatch.setenv("BOSS_AUTO_SEND_MAX_SENT", "1")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "with_greeting")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(image))
+        monkeypatch.setenv("BOSS_SENT_LOG_FILE", str(sent_log))
+        _patch_browser(monkeypatch, get_jd=get_jd, sent=sent, sleeps=sleeps)
+        _patch_job_postings(
+            monkeypatch, {1: ("后端开发实习", "深圳 后端开发实习 Go")}
+        )
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_message", record_text)
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_image", record_image)
+        monkeypatch.setattr(write_response.finding_jobs, "click_send_resume", record_resume)
+        monkeypatch.setattr(write_response, "log_attempt", lambda **kwargs: audits.append(kwargs))
+        monkeypatch.setattr(
+            write_response,
+            "_emit_progress",
+            lambda kind, **payload: events.append((kind, payload)),
+        )
+
+        await write_response.send_job_descriptions_to_chat(
+            usr_name="测试",
+            url="https://example.test",
+            browser_type="chrome",
+            label="",
+            dry_run=False,
+        )
+
+        assert calls[:2] == [("text", FIXED_GREETING), ("image", str(image))]
+        assert calls[2][0] == "resume"
+        assert sent == [FIXED_GREETING]
+        assert audits[0]["sent"] is True
+        sent_events = [payload for kind, payload in events if kind == "letter_sent"]
+        assert sent_events[0]["status"] == "sent"
+        assert sent_events[0]["image_mode"] == "with_greeting"
+        assert sent_events[0]["image_file"] == "resume.png"
+        record = json.loads(sent_log.read_text(encoding="utf-8").strip())
+        assert record["match"]["image_mode"] == "with_greeting"
+        assert record["match"]["image_file"] == "resume.png"
+
+    asyncio.run(scenario())
+
+
+def test_auto_image_only_sends_image_without_greeting(monkeypatch, tmp_path):
+    async def scenario():
+        sent: list[str] = []
+        sleeps: list[float] = []
+        events: list[tuple[str, dict]] = []
+        audits: list[dict] = []
+        images: list[str] = []
+        image = _write_test_image(tmp_path, "only-image.png")
+
+        async def get_jd(index: int):
+            return "深圳 AI 应用开发实习 RAG" if index == 1 else None
+
+        async def record_image(path: str):
+            images.append(path)
+
+        monkeypatch.setenv("BOSS_AUTO_SEND_FIXED_GREETING", "1")
+        monkeypatch.delenv("BOSS_FIXED_GREETING", raising=False)
+        monkeypatch.setenv("BOSS_AUTO_SEND_MAX_SENT", "1")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "image_only")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(image))
+        _patch_browser(monkeypatch, get_jd=get_jd, sent=sent, sleeps=sleeps)
+        _patch_job_postings(
+            monkeypatch, {1: ("AI应用开发实习", "深圳 AI 应用开发实习 RAG")}
+        )
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_image", record_image)
+        monkeypatch.setattr(write_response, "log_attempt", lambda **kwargs: audits.append(kwargs))
+        monkeypatch.setattr(
+            write_response,
+            "_emit_progress",
+            lambda kind, **payload: events.append((kind, payload)),
+        )
+
+        await write_response.send_job_descriptions_to_chat(
+            usr_name="测试",
+            url="https://example.test",
+            browser_type="chrome",
+            label="",
+            dry_run=False,
+        )
+
+        assert sent == []
+        assert images == [str(image)]
+        assert audits == []
+        sent_events = [payload for kind, payload in events if kind == "letter_sent"]
+        assert sent_events[0]["status"] == "sent"
+        assert sent_events[0]["letter_len"] == 0
+        assert sent_events[0]["image_mode"] == "image_only"
+        assert sent_events[0]["image_file"] == "only-image.png"
+
+    asyncio.run(scenario())
+
+
+def test_review_image_mode_sends_greeting_then_image_after_confirmation(
+    monkeypatch, tmp_path
+):
+    async def scenario():
+        calls: list[tuple[str, str]] = []
+        sent: list[str] = []
+        sleeps: list[float] = []
+        events: list[tuple[str, dict]] = []
+        audits: list[dict] = []
+        image = _write_test_image(tmp_path)
+
+        async def get_jd(index: int):
+            return "广州 后端开发实习 Go" if index == 1 else None
+
+        async def record_text(text: str):
+            calls.append(("text", text))
+            sent.append(text)
+
+        async def record_image(path: str):
+            calls.append(("image", path))
+
+        monkeypatch.setenv("BOSS_REVIEW_BEFORE_SEND", "1")
+        monkeypatch.setenv("BOSS_FIXED_GREETING", FIXED_GREETING)
+        monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "with_greeting")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(image))
+        monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+        _patch_browser(monkeypatch, get_jd=get_jd, sent=sent, sleeps=sleeps)
+        _patch_job_postings(
+            monkeypatch, {1: ("后端开发实习", "广州 后端开发实习 Go")}
+        )
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_message", record_text)
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_image", record_image)
+        monkeypatch.setattr(write_response, "log_attempt", lambda **kwargs: audits.append(kwargs))
+        monkeypatch.setattr(
+            write_response,
+            "_emit_progress",
+            lambda kind, **payload: events.append((kind, payload)),
+        )
+
+        await write_response.send_job_descriptions_to_chat(
+            usr_name="测试",
+            url="https://example.test",
+            browser_type="chrome",
+            label="后端开发",
+            dry_run=False,
+        )
+
+        assert calls == [("text", FIXED_GREETING), ("image", str(image))]
+        assert audits[0]["sent"] is True
+        sent_events = [payload for kind, payload in events if kind == "letter_sent"]
+        assert sent_events[-1]["image_mode"] == "with_greeting"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("image_mode", "with_greeting"),
+    [("with_greeting", True), ("image_only", False)],
+)
+def test_auto_image_mode_dry_run_does_not_send(
+    monkeypatch, tmp_path, image_mode, with_greeting
+):
+    async def scenario():
+        sent: list[str] = []
+        sleeps: list[float] = []
+        events: list[tuple[str, dict]] = []
+        audits: list[dict] = []
+        image = _write_test_image(tmp_path)
+
+        async def get_jd(index: int):
+            return "深圳 后端开发实习 Go" if index == 1 else None
+
+        async def must_not_send(*args, **kwargs):
+            pytest.fail("dry-run must not click contact or send messages")
+
+        monkeypatch.setenv("BOSS_AUTO_SEND_FIXED_GREETING", "1")
+        if with_greeting:
+            monkeypatch.setenv("BOSS_FIXED_GREETING", FIXED_GREETING)
+        else:
+            monkeypatch.delenv("BOSS_FIXED_GREETING", raising=False)
+        monkeypatch.setenv("BOSS_AUTO_SEND_MAX_SENT", "1")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", image_mode)
+        monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(image))
+        _patch_browser(monkeypatch, get_jd=get_jd, sent=sent, sleeps=sleeps)
+        _patch_job_postings(
+            monkeypatch, {1: ("后端开发实习", "深圳 后端开发实习 Go")}
+        )
+        monkeypatch.setattr(write_response, "click_contact_and_send_response", must_not_send)
+        monkeypatch.setattr(write_response, "log_attempt", lambda **kwargs: audits.append(kwargs))
+        monkeypatch.setattr(
+            write_response,
+            "_emit_progress",
+            lambda kind, **payload: events.append((kind, payload)),
+        )
+
+        await write_response.send_job_descriptions_to_chat(
+            usr_name="测试",
+            url="https://example.test",
+            browser_type="chrome",
+            label="",
+            dry_run=True,
+        )
+
+        assert sent == []
+        sent_events = [payload for kind, payload in events if kind == "letter_sent"]
+        assert sent_events[0]["status"] == "dry_run"
+        assert sent_events[0]["image_mode"] == image_mode
+        assert sent_events[0]["image_file"] == "resume.png"
+        assert [record["dry_run"] for record in audits] == ([True] if with_greeting else [])
+
+    asyncio.run(scenario())
+
+
+def test_send_response_image_failure_reports_partial_greeting(monkeypatch, tmp_path):
+    async def scenario():
+        calls: list[str] = []
+        image = _write_test_image(tmp_path)
+
+        async def send_text(text: str):
+            calls.append("text")
+
+        async def fail_image(path: str):
+            calls.append("image")
+            raise RuntimeError("upload timeout")
+
+        async def fast_sleep(delay: float):
+            return None
+
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_message", send_text)
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_image", fail_image)
+        monkeypatch.setattr(write_response.asyncio, "sleep", fast_sleep)
+
+        with pytest.raises(RuntimeError, match="固定招呼语已发送"):
+            await write_response.send_response_and_go_back(
+                "hello", image_path=str(image)
+            )
+
+        with pytest.raises(RuntimeError, match="未发送固定招呼语"):
+            await write_response.send_response_and_go_back(
+                "", image_path=str(image), send_greeting=False
+            )
+
+        assert calls == ["text", "image", "image"]
+
+    asyncio.run(scenario())
+
+
+def test_run_rejects_missing_image_file_before_opening_browser(monkeypatch, tmp_path):
+    async def scenario():
+        async def fail_open(*args, **kwargs):
+            pytest.fail("invalid image config must fail before opening the browser")
+
+        monkeypatch.setenv("BOSS_AUTO_SEND_FIXED_GREETING", "1")
+        monkeypatch.setenv("BOSS_FIXED_GREETING", FIXED_GREETING)
+        monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "with_greeting")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(tmp_path / "missing.png"))
+        monkeypatch.setattr(write_response.finding_jobs, "open_browser_with_options", fail_open)
+
+        with pytest.raises(RuntimeError, match="找不到发送图片文件"):
+            await write_response.send_job_descriptions_to_chat(
+                usr_name="测试",
+                url="https://example.test",
+                browser_type="chrome",
+                label="",
+                dry_run=True,
+            )
+
+    asyncio.run(scenario())
+
+
+def test_gui_review_payload_carries_image_fields(monkeypatch):
+    async def scenario():
+        captured: list[dict] = []
+        events: list[tuple[str, dict]] = []
+
+        async def fake_request_review(payload: dict):
+            captured.append(payload)
+            return "send"
+
+        monkeypatch.setattr(
+            "boss_zhipin.gui.review_control.request_review", fake_request_review
+        )
+        monkeypatch.setattr(
+            write_response,
+            "_emit_progress",
+            lambda kind, **payload: events.append((kind, payload)),
+        )
+
+        decision = await write_response._ask_gui_review_decision(
+            index=7,
+            job=write_response.finding_jobs.JobPosting(
+                title="AI应用开发实习",
+                description="负责 RAG 应用",
+            ),
+            job_description="负责 RAG 应用",
+            details={"reason": "命中规则"},
+            greeting="",
+            image_mode="image_only",
+            image_file="resume.png",
+        )
+
+        assert decision == "send"
+        assert captured[0]["image_mode"] == "image_only"
+        assert captured[0]["image_file"] == "resume.png"
+        assert captured[0]["greeting"] == ""
+        requested = [payload for kind, payload in events if kind == "review_requested"]
+        assert requested[0]["image_mode"] == "image_only"
+        assert requested[0]["image_file"] == "resume.png"
+
+    asyncio.run(scenario())
+
+
+def test_image_mode_stay_on_page_confirmation_still_enters_chat(monkeypatch, tmp_path):
+    async def scenario():
+        sent: list[str] = []
+        sleeps: list[float] = []
+        images: list[str] = []
+        calls: list[str] = []
+        image = _write_test_image(tmp_path)
+
+        async def get_jd(index: int):
+            return "深圳 后端开发实习 Go" if index == 1 else None
+
+        async def stay_on_page(timeout: float = 3):
+            calls.append("stay")
+            return True
+
+        async def record_image(path: str):
+            calls.append("image")
+            images.append(path)
+
+        async def record_text(text: str):
+            calls.append("text")
+            sent.append(text)
+
+        monkeypatch.setenv("BOSS_AUTO_SEND_FIXED_GREETING", "1")
+        monkeypatch.setenv("BOSS_FIXED_GREETING", FIXED_GREETING)
+        monkeypatch.setenv("BOSS_AUTO_SEND_MAX_SENT", "1")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "with_greeting")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(image))
+        _patch_browser(monkeypatch, get_jd=get_jd, sent=sent, sleeps=sleeps)
+        _patch_job_postings(
+            monkeypatch, {1: ("后端开发实习", "深圳 后端开发实习 Go")}
+        )
+        monkeypatch.setattr(write_response.finding_jobs, "click_stay_on_page_if_present", stay_on_page)
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_message", record_text)
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_image", record_image)
+        monkeypatch.setattr(write_response, "log_attempt", lambda **kwargs: None)
+
+        await write_response.send_job_descriptions_to_chat(
+            usr_name="测试",
+            url="https://example.test",
+            browser_type="chrome",
+            label="",
+            dry_run=False,
+        )
+
+        assert calls[:2] == ["stay", "text"]
+        assert images == [str(image)]
+
+    asyncio.run(scenario())

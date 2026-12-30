@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 from pathlib import Path
 import re
 from typing import Any
@@ -17,6 +19,24 @@ from boss_zhipin.config.profiles import load_profile
 _PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 DEFAULT_PROFILES_DIR = Path("profiles")
 DEFAULT_GREETING_PATH = Path("greetings") / "default.txt"
+DEFAULT_SEND_IMAGE_DIR = Path("send_images")
+MAX_SEND_IMAGE_BYTES = 10 * 1024 * 1024
+
+_SEND_IMAGE_SIGNATURES: tuple[tuple[bytes, str, str, str], ...] = (
+    (b"\x89PNG\r\n\x1a\n", "PNG", ".png", "image/png"),
+    (b"\xff\xd8\xff", "JPG", ".jpg", "image/jpeg"),
+    (b"GIF87a", "GIF", ".gif", "image/gif"),
+    (b"GIF89a", "GIF", ".gif", "image/gif"),
+)
+
+_RESERVED_WINDOWS_STEMS = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{index}" for index in range(1, 10)),
+    *(f"LPT{index}" for index in range(1, 10)),
+}
 
 
 def list_profiles(
@@ -93,3 +113,113 @@ def save_greeting(
 def _validate_profile_name(name: str) -> None:
     if not _PROFILE_NAME_RE.fullmatch(name.strip()):
         raise ValueError("profile 名称只能包含字母、数字、下划线和短横线")
+
+
+# ---------- 发送图片：固定单图上传/读取 ----------
+
+
+def save_send_image(
+    profile: str,
+    filename: str,
+    data_base64: str,
+    *,
+    images_dir: str | Path = DEFAULT_SEND_IMAGE_DIR,
+) -> dict[str, str | int]:
+    """保存用户为当前 profile 上传的固定发送图片。
+
+    每个 profile 只保留一张图：写入前清空该 profile 的图片目录。返回的
+    ``path`` 写入 profile 的 ``send.image_file``，相对路径以当前工作目录
+    （repo 根目录 / standalone 数据目录）为基准。
+    """
+    _validate_profile_name(profile)
+    raw = _decode_image_base64(data_base64)
+    fmt, ext, _mime = _detect_send_image_type(raw)
+    safe_name = _safe_send_image_name(filename, ext)
+
+    profile_dir = Path(images_dir) / profile.strip()
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    for existing in profile_dir.iterdir():
+        if existing.is_file():
+            existing.unlink()
+
+    target = profile_dir / safe_name
+    target.write_bytes(raw)
+    return {
+        "path": target.as_posix(),
+        "name": safe_name,
+        "size": len(raw),
+        "format": fmt,
+    }
+
+
+def get_send_image(
+    path: str,
+    *,
+    images_dir: str | Path = DEFAULT_SEND_IMAGE_DIR,
+) -> dict[str, str | int]:
+    """读取已上传的固定发送图片，返回 metadata 和供 GUI 预览的 data URL。"""
+    raw_path = str(path or "").strip()
+    if not raw_path:
+        raise ValueError("图片路径不能为空")
+
+    root = Path(images_dir).resolve()
+    candidate = Path(raw_path)
+    resolved = (
+        candidate.resolve()
+        if candidate.is_absolute()
+        else (Path.cwd() / candidate).resolve()
+    )
+    if not resolved.is_relative_to(root):
+        raise ValueError("图片路径不在允许的目录内")
+    if not resolved.is_file():
+        raise FileNotFoundError(f"找不到发送图片：{raw_path}")
+
+    data = resolved.read_bytes()
+    if len(data) > MAX_SEND_IMAGE_BYTES:
+        raise ValueError("图片不能超过 10 MB，请压缩后再上传")
+    fmt, _ext, mime = _detect_send_image_type(data)
+    encoded = base64.b64encode(data).decode("ascii")
+    return {
+        "path": raw_path,
+        "name": resolved.name,
+        "size": len(data),
+        "format": fmt,
+        "data_url": f"data:{mime};base64,{encoded}",
+    }
+
+
+def _decode_image_base64(data_base64: str) -> bytes:
+    raw = str(data_base64 or "").strip()
+    if not raw:
+        raise ValueError("图片文件为空")
+    if raw.startswith("data:"):
+        _header, _separator, raw = raw.partition(",")
+    raw = re.sub(r"\s+", "", raw)
+    if len(raw) > (MAX_SEND_IMAGE_BYTES * 4 // 3) + 16:
+        raise ValueError("图片不能超过 10 MB，请压缩后再上传")
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("图片数据无效") from exc
+    if not data:
+        raise ValueError("图片文件为空")
+    if len(data) > MAX_SEND_IMAGE_BYTES:
+        raise ValueError("图片不能超过 10 MB，请压缩后再上传")
+    return data
+
+
+def _detect_send_image_type(data: bytes) -> tuple[str, str, str]:
+    for signature, fmt, ext, mime in _SEND_IMAGE_SIGNATURES:
+        if data.startswith(signature):
+            return fmt, ext, mime
+    raise ValueError("仅支持 JPG / PNG / GIF 图片")
+
+
+def _safe_send_image_name(filename: str, ext: str) -> str:
+    raw = str(filename or "").replace("\\", "/").split("/")[-1].strip()
+    stem = Path(raw).stem if raw else ""
+    stem = re.sub(r"[^\w\u4e00-\u9fff .-]", "_", stem, flags=re.UNICODE)
+    stem = stem.strip(" .")[:60] or "send_image"
+    if stem.upper() in _RESERVED_WINDOWS_STEMS:
+        stem = f"image_{stem}"
+    return f"{stem}{ext}"

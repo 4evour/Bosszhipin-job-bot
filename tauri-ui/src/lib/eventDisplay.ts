@@ -71,7 +71,40 @@ export function formatEventForDisplay(
       return view(time, `等待审核${index ? ` #${index}` : ""}`, "命中规则，等待你确认发送或跳过", payload, "warning");
     case "review_cleared":
       return view(time, `审核已处理${index ? ` #${index}` : ""}`, `决策：${text(payload.decision) || "-"}`, payload, "info");
-    case "letter_sent":
+    case "letter_sent": {
+      const imageMode = text(payload.image_mode);
+      const imageFile = text(payload.image_file);
+      if (status === "sent" && imageMode === "image_only") {
+        return view(
+          time,
+          `已发送图片${index ? ` #${index}` : ""}`,
+          `仅图片：${imageFile || "-"}`,
+          payload,
+          "success",
+        );
+      }
+      if (status === "sent" && imageMode === "with_greeting") {
+        return view(
+          time,
+          `已发送招呼语与图片${index ? ` #${index}` : ""}`,
+          matchExplanation || "招呼语和图片发送完成",
+          payload,
+          "success",
+        );
+      }
+      if (status === "dry_run" && imageMode) {
+        const summary =
+          imageMode === "image_only"
+            ? `仅图片：${imageFile || "-"}`
+            : `招呼语 + 图片：${imageFile || "-"}`;
+        return view(
+          time,
+          `${statusTitle(status)}${index ? ` #${index}` : ""}`,
+          summary,
+          payload,
+          "success",
+        );
+      }
       return view(
         time,
         `${statusTitle(status)}${index ? ` #${index}` : ""}`,
@@ -79,6 +112,7 @@ export function formatEventForDisplay(
         payload,
         status === "sent" || status === "dry_run" ? "success" : "warning",
       );
+    }
     case "feed_exhausted":
       return view(time, "列表已结束", `已处理到第 ${text(payload.total) || "-"} 个岗位`, payload, "info");
     case "loop_ended":

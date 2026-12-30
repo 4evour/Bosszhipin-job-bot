@@ -5,6 +5,8 @@
 """
 import asyncio
 
+import pytest
+
 from boss_zhipin.website_oper.finding_jobs import (
     _clear_singleton_locks,
     extract_boss_active_status,
@@ -98,6 +100,116 @@ def test_click_send_resume_is_optional(monkeypatch):
 
         monkeypatch.setattr(finding_jobs, "_tab", _FakeTab())
         assert await finding_jobs.click_send_resume() is False
+
+    asyncio.run(scenario())
+
+
+class _FakeFileInput:
+    def __init__(self, error: Exception | None = None):
+        self.sent: list[tuple[str, ...]] = []
+        self.error = error
+
+    async def send_file(self, *paths: str):
+        if self.error is not None:
+            raise self.error
+        self.sent.append(tuple(paths))
+
+
+class _ImageUploadTab:
+    def __init__(self, file_input):
+        self.file_input = file_input
+        self.selectors: list[str] = []
+
+    async def select(self, selector: str, **kwargs):
+        self.selectors.append(selector)
+        return self.file_input
+
+
+def test_send_chat_image_sends_file_and_waits_for_new_self_image(monkeypatch, tmp_path):
+    async def scenario():
+        image = tmp_path / "resume.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+        file_input = _FakeFileInput()
+        tab = _ImageUploadTab(file_input)
+        counts = iter([1, 1, 2])
+
+        async def evaluate(js: str, timeout: float = 5):
+            return {"count": next(counts, 2)}
+
+        monkeypatch.setattr(finding_jobs, "_tab", tab)
+        monkeypatch.setattr(finding_jobs, "_safe_evaluate", evaluate)
+        monkeypatch.setattr(finding_jobs.asyncio, "sleep", _fast_sleep)
+
+        await finding_jobs.send_chat_image(str(image), timeout=1)
+
+        assert tab.selectors == [finding_jobs._CHAT_IMAGE_INPUT_SELECTOR]
+        assert file_input.sent == [(str(image.resolve()),)]
+
+    asyncio.run(scenario())
+
+
+def test_send_chat_image_missing_entry_raises(monkeypatch, tmp_path):
+    async def scenario():
+        image = tmp_path / "resume.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+
+        class EmptyTab:
+            async def select(self, selector: str, **kwargs):
+                return None
+
+        async def evaluate(js: str, timeout: float = 5):
+            return {"count": 0}
+
+        monkeypatch.setattr(finding_jobs, "_tab", EmptyTab())
+        monkeypatch.setattr(finding_jobs, "_safe_evaluate", evaluate)
+
+        with pytest.raises(RuntimeError, match="未找到 BOSS 聊天图片上传入口"):
+            await finding_jobs.send_chat_image(str(image), timeout=1)
+
+    asyncio.run(scenario())
+
+
+def test_send_chat_image_times_out_without_new_image(monkeypatch, tmp_path):
+    async def scenario():
+        image = tmp_path / "resume.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+        file_input = _FakeFileInput()
+        tab = _ImageUploadTab(file_input)
+
+        async def evaluate(js: str, timeout: float = 5):
+            return {"count": 0}
+
+        monkeypatch.setattr(finding_jobs, "_tab", tab)
+        monkeypatch.setattr(finding_jobs, "_safe_evaluate", evaluate)
+        monkeypatch.setattr(finding_jobs.asyncio, "sleep", _fast_sleep)
+
+        with pytest.raises(RuntimeError, match="发送图片超时"):
+            await finding_jobs.send_chat_image(str(image), timeout=0.01)
+
+        assert file_input.sent
+
+    asyncio.run(scenario())
+
+
+def test_send_chat_image_rejects_missing_file_and_wraps_trigger_errors(
+    monkeypatch, tmp_path
+):
+    async def scenario():
+        with pytest.raises(FileNotFoundError, match="发送图片不存在"):
+            await finding_jobs.send_chat_image(str(tmp_path / "missing.png"))
+
+        image = tmp_path / "resume.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+        tab = _ImageUploadTab(_FakeFileInput(error=RuntimeError("cdp boom")))
+
+        async def evaluate(js: str, timeout: float = 5):
+            return {"count": 0}
+
+        monkeypatch.setattr(finding_jobs, "_tab", tab)
+        monkeypatch.setattr(finding_jobs, "_safe_evaluate", evaluate)
+
+        with pytest.raises(RuntimeError, match="触发图片上传失败"):
+            await finding_jobs.send_chat_image(str(image), timeout=1)
 
     asyncio.run(scenario())
 

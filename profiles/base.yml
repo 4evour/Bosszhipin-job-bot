@@ -48,6 +48,9 @@ filters:
 send:
   mode: auto
   greeting_file: ./greetings/default.txt
+  # 可选：固定单图发送。off（默认）/ with_greeting（先招呼语再发图）/ image_only（只发图）
+  # image_mode: off
+  # image_file: ./send_images/gui-default/resume.png
   delay_min: 10
   delay_max: 60
   max_sent: 50

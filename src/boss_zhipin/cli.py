@@ -31,7 +31,10 @@ import nodriver as uc
 from dotenv import load_dotenv
 
 from boss_zhipin.config.profiles import load_profile
-from boss_zhipin.website_oper.write_response import send_job_descriptions_to_chat
+from boss_zhipin.website_oper.write_response import (
+    SEND_IMAGE_MODES,
+    send_job_descriptions_to_chat,
+)
 
 log = logging.getLogger(__name__)
 
@@ -89,11 +92,39 @@ def apply_profile_to_env(
         print(f"[ERROR] profile.send.mode 不支持：{mode}")
         sys.exit(1)
 
+    image_mode = str(send_config.get("image_mode") or "off").strip().lower() or "off"
+    if image_mode not in SEND_IMAGE_MODES:
+        print(f"[ERROR] profile.send.image_mode 不支持：{image_mode}")
+        sys.exit(1)
+    os.environ["BOSS_SEND_IMAGE_MODE"] = image_mode
+    image_file = str(send_config.get("image_file") or "").strip()
+    if image_mode != "off":
+        if not image_file:
+            print("[ERROR] 已启用发送图片，但缺少 profile.send.image_file")
+            sys.exit(1)
+        image_path = Path(image_file)
+        if not image_path.is_absolute():
+            image_path = Path(base_dir) / image_path
+        if not image_path.is_file():
+            print(f"[ERROR] 找不到发送图片文件：{image_path}")
+            sys.exit(1)
+        if image_path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".gif"}:
+            print(f"[ERROR] 发送图片格式不支持：{image_path}")
+            sys.exit(1)
+        os.environ["BOSS_SEND_IMAGE_FILE"] = str(image_path)
+
     greeting_file = str(send_config.get("greeting_file") or "").strip()
     if greeting_file:
-        os.environ["BOSS_FIXED_GREETING"] = _read_profile_greeting(
-            greeting_file, Path(base_dir)
-        )
+        greeting_path = Path(greeting_file)
+        if not greeting_path.is_absolute():
+            greeting_path = Path(base_dir) / greeting_path
+        if image_mode == "image_only" and not greeting_path.is_file():
+            # 仅图片模式不发送固定招呼语，可以没有招呼语文件。
+            os.environ.pop("BOSS_FIXED_GREETING", None)
+        else:
+            os.environ["BOSS_FIXED_GREETING"] = _read_profile_greeting(
+                greeting_file, Path(base_dir)
+            )
 
     _set_env_if_present("BOSS_AUTO_SEND_DELAY_MIN", send_config, "delay_min")
     _set_env_if_present("BOSS_AUTO_SEND_DELAY_MAX", send_config, "delay_max")
@@ -141,6 +172,8 @@ def _clear_profile_mode_env() -> None:
         "BOSS_REVIEW_BEFORE_SEND",
         "BOSS_SCAN_ONLY",
         "BOSS_FIXED_GREETING",
+        "BOSS_SEND_IMAGE_MODE",
+        "BOSS_SEND_IMAGE_FILE",
         "BOSS_PROFILE_FILTERS_JSON",
         "BOSS_PAGE_FILTERS_JSON",
         "BOSS_PROFILE_NAME",

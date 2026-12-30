@@ -23,6 +23,8 @@ def test_tauri_ipc_commands_match_gui_v02_contract():
         "save_profile",
         "get_greeting",
         "save_greeting",
+        "save_send_image",
+        "get_send_image",
         "start_run",
         "stop_run",
         "shutdown_browser",

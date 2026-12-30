@@ -77,6 +77,17 @@ export type BrowserPageState = {
   loaded_job_count: number;
 };
 
+export type SendImageInfo = {
+  path: string;
+  name: string;
+  size: number;
+  format: string;
+};
+
+export type SendImagePreview = SendImageInfo & {
+  data_url: string;
+};
+
 // ---------- wrappers ----------
 
 export const ipc = {
@@ -93,6 +104,9 @@ export const ipc = {
   getGreeting: (path?: string) => pyInvoke<Greeting>("get_greeting", { path: path ?? "" }),
   saveGreeting: (text: string, path?: string) =>
     pyInvoke<{ status: string; path: string }>("save_greeting", { text, path: path ?? "" }),
+  saveSendImage: (profile: string, filename: string, dataBase64: string) =>
+    pyInvoke<SendImageInfo>("save_send_image", { profile, filename, dataBase64 }),
+  getSendImage: (path: string) => pyInvoke<SendImagePreview>("get_send_image", { path }),
   submitReviewDecision: (decision: "send" | "skip" | "quit") =>
     pyInvoke<{ status: string; decision: string }>("submit_review_decision", { decision }),
   getRunState: () => pyInvoke<RunState>("get_run_state", {}),

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -1206,6 +1207,74 @@ async def send_chat_message(text: str) -> None:
         log.warning("未找到‘发送’按钮，回退使用回车发送")
         await chat.send_keys("\n")
     await asyncio.sleep(1)
+
+
+_CHAT_IMAGE_INPUT_SELECTOR = '.btn-sendimg input[type="file"]'
+_SELF_CHAT_IMAGE_COUNT_JS = """
+JSON.stringify((() => {
+  const nodes = document.querySelectorAll(
+    '.message-item.item-myself .message-image-content img.message-image'
+  );
+  return {count: nodes.length};
+})())
+"""
+
+
+async def _count_self_chat_images() -> int:
+    result = await _safe_evaluate(_SELF_CHAT_IMAGE_COUNT_JS, timeout=5)
+    try:
+        return int(result.get("count") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
+    """把预选图片发到当前 BOSS 聊天窗口。
+
+    BOSS 的图片入口在 ``.btn-sendimg`` 按钮内，是一个隐藏的 ``input[type=file]``；
+    选中文件后页面会自行上传并发送，没有额外的“发送图片”按钮。这里通过
+    CDP ``DOM.setFileInputFiles``（nodriver 的 ``Element.send_file``）写入文件，
+    然后以聊天区出现新的己方图片消息作为成功判据。
+    """
+    path = Path(image_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"发送图片不存在：{image_path}")
+    if _tab is None:
+        raise RuntimeError("浏览器页面尚未打开，无法发送图片")
+
+    baseline = await _count_self_chat_images()
+    try:
+        upload_input = await _tab.select(_CHAT_IMAGE_INPUT_SELECTOR, timeout=10)
+    except Exception as e:  # noqa: BLE001 - 转成可读的发送错误
+        log.warning("查找聊天图片上传入口失败：%s", e)
+        upload_input = None
+    if upload_input is None:
+        raise RuntimeError(
+            "未找到 BOSS 聊天图片上传入口（.btn-sendimg input[type=file]）"
+        )
+
+    try:
+        await upload_input.send_file(str(path.resolve()))
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"触发图片上传失败：{type(e).__name__}: {e}") from e
+
+    deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < deadline:
+        await asyncio.sleep(0.5)
+        current = await _count_self_chat_images()
+        if current > baseline:
+            log.info(
+                "已发送图片：%s（聊天区图片消息 %d -> %d）",
+                path.name,
+                baseline,
+                current,
+            )
+            await asyncio.sleep(1)
+            return
+    raise RuntimeError(
+        f"发送图片超时（{timeout:g} 秒内未在聊天区看到新的图片消息）：{path.name}。"
+        "请检查 BOSS 是否提示图片上限、格式受限或上传失败。"
+    )
 
 
 async def click_send_resume(timeout: float = 5) -> bool:

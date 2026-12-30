@@ -66,6 +66,48 @@ def _fixed_greeting() -> str:
     return os.getenv("BOSS_FIXED_GREETING", "").strip()
 
 
+SEND_IMAGE_MODES = ("off", "with_greeting", "image_only")
+_SUPPORTED_SEND_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif"}
+
+
+def _send_image_mode() -> str:
+    """当前运行的图片发送方式。缺省 off，保持历史行为。"""
+    raw = os.getenv("BOSS_SEND_IMAGE_MODE", "").strip().lower() or "off"
+    if raw not in SEND_IMAGE_MODES:
+        raise RuntimeError(f"不支持的发送图片方式：{raw}")
+    return raw
+
+
+def _send_image_file() -> str | None:
+    raw = os.getenv("BOSS_SEND_IMAGE_FILE", "").strip()
+    return raw or None
+
+
+def _resolve_send_image(mode: str) -> str | None:
+    """校验并返回当前发送图片的绝对/可用路径；off 时返回 None。"""
+    if mode == "off":
+        return None
+    raw = _send_image_file()
+    if not raw:
+        raise RuntimeError("已启用发送图片，但未配置图片文件（BOSS_SEND_IMAGE_FILE）")
+    path = Path(raw)
+    if not path.is_file():
+        raise RuntimeError(f"找不到发送图片文件：{path}")
+    if path.suffix.lower() not in _SUPPORTED_SEND_IMAGE_SUFFIXES:
+        raise RuntimeError(f"发送图片格式不支持：{path.suffix or path.name}")
+    return str(path)
+
+
+def _send_image_fields(mode: str, image_path: str | None) -> dict:
+    """写进进度事件 / 状态日志的图片字段；off 时保持原 payload 不变。"""
+    if mode == "off":
+        return {}
+    return {
+        "image_mode": mode,
+        "image_file": Path(image_path).name if image_path else "",
+    }
+
+
 def _profile_filters() -> dict:
     raw = os.getenv("BOSS_PROFILE_FILTERS_JSON", "").strip()
     if not raw:
@@ -620,6 +662,8 @@ async def _ask_review_decision(
     job_description: str,
     details: dict,
     greeting: str,
+    image_mode: str = "off",
+    image_file: str = "",
 ) -> str:
     print("\n" + "=" * 80)
     print(f"岗位 #{index}")
@@ -632,8 +676,15 @@ async def _ask_review_decision(
         print(f"  理由: {details.get('reason')}")
     print("- 岗位详情:")
     print(job_description)
-    print("- 将发送的固定招呼语:")
-    print(greeting)
+    if image_mode == "image_only":
+        print("- 将只发送图片（不发送固定招呼语）:")
+        print(image_file or "-")
+    else:
+        print("- 将发送的固定招呼语:")
+        print(greeting)
+        if image_mode == "with_greeting":
+            print("- 发送完招呼语后发送图片:")
+            print(image_file or "-")
     print("=" * 80)
 
     while True:
@@ -658,6 +709,8 @@ async def _ask_gui_review_decision(
     job_description: str,
     details: dict,
     greeting: str,
+    image_mode: str = "off",
+    image_file: str = "",
 ) -> str:
     from boss_zhipin.gui import review_control
 
@@ -667,6 +720,8 @@ async def _ask_gui_review_decision(
         "job_description": job_description,
         "details": details,
         "greeting": greeting,
+        "image_mode": image_mode,
+        "image_file": image_file,
     }
     _emit_progress("review_requested", **payload)
     decision = await review_control.request_review(payload)
@@ -674,36 +729,72 @@ async def _ask_gui_review_decision(
     return decision
 
 
-async def send_response_and_go_back(response: str) -> None:
-    """在 BOSS 沟通页发送 ``response`` 然后退回到列表。"""
-    await finding_jobs.send_chat_message(response)
+async def send_response_and_go_back(
+    response: str,
+    *,
+    image_path: str | None = None,
+    send_greeting: bool = True,
+) -> None:
+    """在 BOSS 聊天页按计划发送（招呼语和/或图片），然后退回列表。
+
+    图片发送失败时抛出带“固定招呼语已发送 / 未发送固定招呼语”上下文的错误，
+    让主循环停止并把半成功状态暴露在日志和错误事件里。
+    """
+    greeting_sent = False
+    if send_greeting:
+        await finding_jobs.send_chat_message(response)
+        greeting_sent = True
+    if image_path:
+        try:
+            await finding_jobs.send_chat_image(image_path)
+        except Exception as e:  # noqa: BLE001 - 转成用户能看懂的失败阶段
+            phase = "固定招呼语已发送" if greeting_sent else "未发送固定招呼语"
+            log.error("图片发送失败（%s）：%s", phase, e)
+            raise RuntimeError(f"图片发送失败（{phase}）：{e}") from e
     await finding_jobs.click_send_resume(timeout=5)
     await asyncio.sleep(10)
     if not await finding_jobs.return_to_job_list():
         raise RuntimeError("发送后未能返回岗位列表")
 
 
-async def click_contact_and_send_response(response: str) -> None:
+async def click_contact_and_send_response(
+    response: str = "",
+    *,
+    image_path: str | None = None,
+    send_greeting: bool = True,
+) -> None:
     """点击“立即沟通”，并兼容 BOSS 直接发送招呼语后的确认弹窗。
 
     当前 BOSS 网页可能在点击“立即沟通”后直接发送预设招呼语，并弹出
     “已向BOSS发送消息 / 留在此页 / 继续沟通”。这种情况下点击“留在此页”
-    后就已经完成发送，不需要再找聊天输入框。
+    后就已经完成发送：只发招呼语的旧流程直接返回。需要发图片时仍必须进入
+    聊天页，所以继续尝试关闭弹窗并等待聊天输入框。
     """
     contact_xpath = "//a[contains(@class, 'op-btn-chat')]"
     if not await finding_jobs.click_by_xpath(contact_xpath, timeout=10):
         raise RuntimeError("立即沟通按钮未找到")
 
     if await finding_jobs.click_stay_on_page_if_present():
-        log.info("BOSS 已确认发送招呼语，并已留在岗位页")
-        return
+        if image_path is None:
+            log.info("BOSS 已确认发送招呼语，并已留在岗位页")
+            return
+        log.info("已点击“留在此页”；图片发送模式需要继续进入聊天页")
 
     # BOSS 2026-08 改版后需要先点击“继续沟通”才能进入聊天页。
     await finding_jobs.dismiss_greeting_dialog(timeout=5)
 
     if not await finding_jobs.wait_for_css("#chat-input", timeout=50):
         raise RuntimeError("chat input (#chat-input) 未找到")
-    await send_response_and_go_back(response)
+    if image_path is None and send_greeting:
+        # 保持旧调用形态，兼容只接收单个参数的调用方/测试替身。
+        await send_response_and_go_back(response)
+        return
+    kwargs: dict = {}
+    if image_path is not None:
+        kwargs["image_path"] = image_path
+    if not send_greeting:
+        kwargs["send_greeting"] = False
+    await send_response_and_go_back(response, **kwargs)
 
 
 async def send_job_descriptions_to_chat(
@@ -749,16 +840,33 @@ async def send_job_descriptions_to_chat(
     )
     if send_mode == "unset":
         raise RuntimeError("必须选择运行模式：scan、review 或 auto")
+    image_mode = _send_image_mode()
+    image_path = _resolve_send_image(image_mode)
+    image_file = Path(image_path).name if image_path else ""
+    image_fields = _send_image_fields(image_mode, image_path)
+    greeting_required = image_mode != "image_only"
+    if image_mode != "off":
+        log.info(
+            "发送图片模式：%s；图片：%s",
+            image_mode,
+            image_file or "-",
+        )
     seen_jobs_path = _state_path("BOSS_SEEN_JOBS_FILE")
     sent_log_path = _state_path("BOSS_SENT_LOG_FILE")
     skipped_log_path = _state_path("BOSS_SKIPPED_LOG_FILE")
     stop_on_captcha = _stop_on_captcha_enabled()
     fixed_greeting = (
-        _fixed_greeting() if (review_before_send or auto_send_fixed_greeting) else ""
+        _fixed_greeting()
+        if (review_before_send or auto_send_fixed_greeting) and greeting_required
+        else ""
     )
     review_required_terms = _review_required_terms() if review_before_send else []
     review_locations = _review_locations() if review_before_send else []
-    if (review_before_send or auto_send_fixed_greeting) and not fixed_greeting:
+    if (
+        (review_before_send or auto_send_fixed_greeting)
+        and greeting_required
+        and not fixed_greeting
+    ):
         raise RuntimeError("固定招呼语模式必须设置 BOSS_FIXED_GREETING")
 
     if use_current_page:
@@ -1186,8 +1294,10 @@ async def send_job_descriptions_to_chat(
 
                     if auto_send_fixed_greeting:
                         response = fixed_greeting
-                        validation = validate_letter(response)
-                        if not validation.ok:
+                        validation = (
+                            validate_letter(response) if greeting_required else None
+                        )
+                        if validation is not None and not validation.ok:
                             log.warning(
                                 "[BLOCKED] 固定招呼语未通过校验: %s — preview: %r",
                                 validation.reasons,
@@ -1223,20 +1333,31 @@ async def send_job_descriptions_to_chat(
                             await asyncio.sleep(3)
                             continue
                         if dry_run:
-                            log.info(
-                                "[DRY-RUN][AUTO] 固定招呼语 (%d 字符) 不发送。--- letter ---\n%s\n--------------",
-                                len(response),
-                                response,
-                            )
-                            log_attempt(
-                                source="fixed-greeting",
-                                channel="local",
-                                job_description=job_description,
-                                letter=response,
-                                validation=validation,
-                                dry_run=True,
-                                sent=False,
-                            )
+                            if greeting_required:
+                                log.info(
+                                    "[DRY-RUN][AUTO] 固定招呼语 (%d 字符) 不发送。--- letter ---\n%s\n--------------",
+                                    len(response),
+                                    response,
+                                )
+                                log_attempt(
+                                    source="fixed-greeting",
+                                    channel="local",
+                                    job_description=job_description,
+                                    letter=response,
+                                    validation=validation,
+                                    dry_run=True,
+                                    sent=False,
+                                )
+                            else:
+                                log.info(
+                                    "[DRY-RUN][AUTO] 仅图片模式：不发送固定招呼语，也不真实发送图片：%s",
+                                    image_file,
+                                )
+                            if image_mode == "with_greeting":
+                                log.info(
+                                    "[DRY-RUN][AUTO] 发送完招呼语后将发送图片：%s",
+                                    image_file,
+                                )
                             _emit_progress(
                                 "letter_sent",
                                 index=job_index,
@@ -1245,6 +1366,7 @@ async def send_job_descriptions_to_chat(
                                 letter_len=len(response),
                                 match_explanation=_match_explanation(details),
                                 match_details=details,
+                                **image_fields,
                             )
                             _log_sent(
                                 sent_log_path,
@@ -1252,24 +1374,40 @@ async def send_job_descriptions_to_chat(
                                 job_key=dedupe_key,
                                 send_mode=send_mode,
                                 status="dry_run",
-                                details=details,
+                                details={**details, **image_fields},
                                 dry_run=True,
                                 sent=False,
                             )
                         else:
-                            log.info("自动发送固定招呼语：%s", response)
-                            await click_contact_and_send_response(response)
+                            if greeting_required:
+                                log.info("自动发送固定招呼语：%s", response)
+                            else:
+                                log.info(
+                                    "仅图片模式：跳过固定招呼语，直接发送图片：%s",
+                                    image_file,
+                                )
+                            if greeting_required and image_mode == "with_greeting":
+                                log.info("发送固定招呼语后发送图片：%s", image_file)
+                            if image_mode == "off":
+                                await click_contact_and_send_response(response)
+                            else:
+                                await click_contact_and_send_response(
+                                    response,
+                                    image_path=image_path,
+                                    send_greeting=greeting_required,
+                                )
                             sent_count += 1
                             daily_sent_count += 1
-                            log_attempt(
-                                source="fixed-greeting",
-                                channel="local",
-                                job_description=job_description,
-                                letter=response,
-                                validation=validation,
-                                dry_run=False,
-                                sent=True,
-                            )
+                            if validation is not None:
+                                log_attempt(
+                                    source="fixed-greeting",
+                                    channel="local",
+                                    job_description=job_description,
+                                    letter=response,
+                                    validation=validation,
+                                    dry_run=False,
+                                    sent=True,
+                                )
                             _emit_progress(
                                 "letter_sent",
                                 index=job_index,
@@ -1278,6 +1416,7 @@ async def send_job_descriptions_to_chat(
                                 letter_len=len(response),
                                 match_explanation=_match_explanation(details),
                                 match_details=details,
+                                **image_fields,
                             )
                             _log_sent(
                                 sent_log_path,
@@ -1285,7 +1424,7 @@ async def send_job_descriptions_to_chat(
                                 job_key=dedupe_key,
                                 send_mode=send_mode,
                                 status="sent",
-                                details=details,
+                                details={**details, **image_fields},
                                 dry_run=False,
                                 sent=True,
                             )
@@ -1307,8 +1446,10 @@ async def send_job_descriptions_to_chat(
 
                     if review_before_send:
                         response = fixed_greeting
-                        validation = validate_letter(response)
-                        if not validation.ok:
+                        validation = (
+                            validate_letter(response) if greeting_required else None
+                        )
+                        if validation is not None and not validation.ok:
                             log.warning(
                                 "[BLOCKED] 固定招呼语未通过校验: %s — preview: %r",
                                 validation.reasons,
@@ -1350,6 +1491,8 @@ async def send_job_descriptions_to_chat(
                                 job_description=job_description,
                                 details=details,
                                 greeting=response,
+                                image_mode=image_mode,
+                                image_file=image_file,
                             )
                         else:
                             decision = await _ask_review_decision(
@@ -1357,6 +1500,8 @@ async def send_job_descriptions_to_chat(
                                 job_description=job_description,
                                 details=details,
                                 greeting=response,
+                                image_mode=image_mode,
+                                image_file=image_file,
                             )
                         if decision == "quit":
                             log.info("用户在审核模式选择退出")
@@ -1383,20 +1528,31 @@ async def send_job_descriptions_to_chat(
                             await asyncio.sleep(3)
                             continue
                         if dry_run:
-                            log.info(
-                                "[DRY-RUN][REVIEW] 固定招呼语 (%d 字符) 不发送。--- letter ---\n%s\n--------------",
-                                len(response),
-                                response,
-                            )
-                            log_attempt(
-                                source="fixed-greeting",
-                                channel="local",
-                                job_description=job_description,
-                                letter=response,
-                                validation=validation,
-                                dry_run=True,
-                                sent=False,
-                            )
+                            if greeting_required:
+                                log.info(
+                                    "[DRY-RUN][REVIEW] 固定招呼语 (%d 字符) 不发送。--- letter ---\n%s\n--------------",
+                                    len(response),
+                                    response,
+                                )
+                                log_attempt(
+                                    source="fixed-greeting",
+                                    channel="local",
+                                    job_description=job_description,
+                                    letter=response,
+                                    validation=validation,
+                                    dry_run=True,
+                                    sent=False,
+                                )
+                            else:
+                                log.info(
+                                    "[DRY-RUN][REVIEW] 仅图片模式：不发送固定招呼语，也不真实发送图片：%s",
+                                    image_file,
+                                )
+                            if image_mode == "with_greeting":
+                                log.info(
+                                    "[DRY-RUN][REVIEW] 发送完招呼语后将发送图片：%s",
+                                    image_file,
+                                )
                             _emit_progress(
                                 "letter_sent",
                                 index=job_index,
@@ -1405,6 +1561,7 @@ async def send_job_descriptions_to_chat(
                                 letter_len=len(response),
                                 match_explanation=_match_explanation(details),
                                 match_details=details,
+                                **image_fields,
                             )
                             _log_sent(
                                 sent_log_path,
@@ -1412,22 +1569,38 @@ async def send_job_descriptions_to_chat(
                                 job_key=dedupe_key,
                                 send_mode=send_mode,
                                 status="dry_run",
-                                details=details,
+                                details={**details, **image_fields},
                                 dry_run=True,
                                 sent=False,
                             )
                         else:
-                            log.info("审核通过，发送固定招呼语：%s", response)
-                            await click_contact_and_send_response(response)
-                            log_attempt(
-                                source="fixed-greeting",
-                                channel="local",
-                                job_description=job_description,
-                                letter=response,
-                                validation=validation,
-                                dry_run=False,
-                                sent=True,
-                            )
+                            if greeting_required:
+                                log.info("审核通过，发送固定招呼语：%s", response)
+                            else:
+                                log.info(
+                                    "审核通过，仅图片模式：直接发送图片：%s",
+                                    image_file,
+                                )
+                            if greeting_required and image_mode == "with_greeting":
+                                log.info("发送固定招呼语后发送图片：%s", image_file)
+                            if image_mode == "off":
+                                await click_contact_and_send_response(response)
+                            else:
+                                await click_contact_and_send_response(
+                                    response,
+                                    image_path=image_path,
+                                    send_greeting=greeting_required,
+                                )
+                            if validation is not None:
+                                log_attempt(
+                                    source="fixed-greeting",
+                                    channel="local",
+                                    job_description=job_description,
+                                    letter=response,
+                                    validation=validation,
+                                    dry_run=False,
+                                    sent=True,
+                                )
                             _emit_progress(
                                 "letter_sent",
                                 index=job_index,
@@ -1436,6 +1609,7 @@ async def send_job_descriptions_to_chat(
                                 letter_len=len(response),
                                 match_explanation=_match_explanation(details),
                                 match_details=details,
+                                **image_fields,
                             )
                             _log_sent(
                                 sent_log_path,
@@ -1443,7 +1617,7 @@ async def send_job_descriptions_to_chat(
                                 job_key=dedupe_key,
                                 send_mode=send_mode,
                                 status="sent",
-                                details=details,
+                                details={**details, **image_fields},
                                 dry_run=False,
                                 sent=True,
                             )
