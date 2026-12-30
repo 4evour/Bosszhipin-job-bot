@@ -297,6 +297,7 @@ class TestApplyProfileToEnv:
                     "mode": "scan",
                     "image_mode": "with_greeting",
                     "image_file": "missing.png",
+                    "greeting_file": "missing-greeting.txt",
                 }
             },
             base_dir=tmp_path,
@@ -304,6 +305,7 @@ class TestApplyProfileToEnv:
 
         assert os.environ["BOSS_SEND_IMAGE_MODE"] == "off"
         assert "BOSS_SEND_IMAGE_FILE" not in os.environ
+        assert "BOSS_FIXED_GREETING" not in os.environ
 
     def test_image_path_falls_back_to_cwd(self, monkeypatch, tmp_path):
         cwd = tmp_path / "cwd"

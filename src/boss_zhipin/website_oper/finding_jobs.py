@@ -1220,14 +1220,16 @@ JSON.stringify((() => {
 """
 
 
-async def _count_self_chat_images() -> int | None:
-    result = await _safe_evaluate(_SELF_CHAT_IMAGE_COUNT_JS, timeout=5)
+async def _count_self_chat_images(timeout: float = 5.0) -> int | None:
+    result = await _safe_evaluate(_SELF_CHAT_IMAGE_COUNT_JS, timeout=timeout)
     if "count" not in result:
         # _safe_evaluate 在 evaluate 超时/异常时返回空 dict；不能把这种情况
         # 当成“0 张图片”，否则轮询会误判为超时。
         return None
+    if result.get("count") is None:
+        return None
     try:
-        return int(result.get("count") or 0)
+        return int(result["count"])
     except (TypeError, ValueError):
         return None
 
@@ -1275,7 +1277,10 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:
         await asyncio.sleep(0.5)
-        current = await _count_self_chat_images()
+        remaining = deadline - asyncio.get_event_loop().time()
+        if remaining <= 0:
+            break
+        current = await _count_self_chat_images(timeout=min(5.0, max(0.5, remaining)))
         if current is not None and current > baseline:
             log.info(
                 "已发送图片：%s（聊天区图片消息 %d -> %d）",

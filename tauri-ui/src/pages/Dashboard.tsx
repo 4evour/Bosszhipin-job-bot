@@ -342,7 +342,9 @@ export default function Dashboard() {
     if (!profileName.trim()) return t("validation.profileName");
     if ((mode === "review" || mode === "auto") && !imageOnly && !greeting.trim()) return t("validation.greeting");
     if (mode === "auto" && !rule.anyKeywords.trim()) return t("validation.anyKeywords");
-    if (mode !== "scan" && imageEnabled && !imagePreview) {
+    // 预览失败只作为提示；真正能否发送由后端校验图片文件决定，避免一次
+    // 预览读取抖动就阻止用户运行。
+    if (mode !== "scan" && imageEnabled && !imageFile) {
       return imageError || t("validation.imageMissing");
     }
     return null;
@@ -482,6 +484,7 @@ export default function Dashboard() {
       const saved = await ipc.saveSendImage(profile, file.name, base64);
       const dimensions = await loadImageDimensions(dataUrl);
       imageLoadTokenRef.current += 1;
+      setImageError(null);
       setImageFile(saved.path);
       setImagePreview({
         path: saved.path,

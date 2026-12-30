@@ -94,9 +94,12 @@ def test_save_and_get_send_image_round_trip(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
     saved = save_send_image("gui-default", "我的简历.png", _b64(PNG_BYTES))
+    expected_path = (
+        tmp_path / "send_images" / "gui-default" / "我的简历.png"
+    ).resolve().as_posix()
 
     assert saved == {
-        "path": "send_images/gui-default/我的简历.png",
+        "path": expected_path,
         "name": "我的简历.png",
         "size": len(PNG_BYTES),
         "format": "PNG",
@@ -151,7 +154,9 @@ def test_save_send_image_uses_magic_bytes_and_sanitizes_filename(tmp_path, monke
     saved = save_send_image("gui-default", "../../evil.jpeg", _b64(PNG_BYTES))
 
     assert saved["name"] == "evil.png"
-    assert saved["path"] == "send_images/gui-default/evil.png"
+    assert saved["path"] == (
+        tmp_path / "send_images" / "gui-default" / "evil.png"
+    ).resolve().as_posix()
     assert (tmp_path / "send_images" / "gui-default" / "evil.png").is_file()
     assert not (tmp_path / "evil.jpeg").exists()
 
@@ -199,3 +204,16 @@ def test_get_send_image_reads_data_url_prefix_sent_by_browser(tmp_path, monkeypa
 
     assert saved["format"] == "PNG"
     assert (tmp_path / saved["path"]).is_file()
+
+
+def test_save_send_image_rejects_malformed_data_url(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ValueError, match="图片数据格式无效"):
+        save_send_image("gui-default", "resume.png", "data:image/png;base64")
+    with pytest.raises(ValueError, match="图片数据格式无效"):
+        save_send_image(
+            "gui-default",
+            "resume.png",
+            f"data:text/html;base64,{_b64(PNG_BYTES)}",
+        )

@@ -109,11 +109,18 @@ def _build_main_loop_factory(config: RunConfig):
             environ["BOSS_LABEL"] = config.label
         if config.profile:
             loaded_profile = load_profile(config.profile)
-            apply_profile_to_env(
-                loaded_profile.data,
-                base_dir=loaded_profile.path.parent.parent,
-                profile_name=loaded_profile.name,
-            )
+            try:
+                apply_profile_to_env(
+                    loaded_profile.data,
+                    base_dir=loaded_profile.path.parent.parent,
+                    profile_name=loaded_profile.name,
+                )
+            except SystemExit as exc:
+                # CLI 入口用 sys.exit 输出配置错误；GUI 里要转成运行时错误，
+                # 否则会从 asyncio task 里冒出 SystemExit。
+                raise RuntimeError(
+                    "profile 配置校验失败：请检查发送图片/招呼语文件是否存在且格式正确"
+                ) from exc
             # GUI 表单里的搜索词优先，便于用户临时调整后直接运行。
             if config.label:
                 environ["BOSS_LABEL"] = config.label

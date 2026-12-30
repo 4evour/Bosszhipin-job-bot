@@ -99,8 +99,8 @@ def _resolve_send_image(mode: str) -> str | None:
     path = Path(raw).expanduser()
     try:
         path = path.resolve()
-    except OSError:
-        pass
+    except OSError as exc:
+        raise RuntimeError(f"解析发送图片路径失败：{raw}（{exc}）") from exc
     if not path.is_file():
         raise RuntimeError(f"找不到发送图片文件：{path}")
     if path.suffix.lower() not in _SUPPORTED_SEND_IMAGE_SUFFIXES:
@@ -798,8 +798,14 @@ async def click_contact_and_send_response(
             return
         # 该确认路径表示 BOSS 已发送预设招呼语；后续只补发图片，避免把固定
         # 招呼语再发一遍。
-        log.info("已点击“留在此页”；招呼语已由 BOSS 发送，后续只补发图片")
-        send_greeting = False
+        if send_greeting:
+            log.info("已点击“留在此页”；招呼语已由 BOSS 发送，后续只补发图片")
+            send_greeting = False
+        else:
+            log.warning(
+                "仅图片模式下 BOSS 已自动发送预设招呼语；工具继续补发图片"
+                "（平台行为无法撤回，仅工具自身不发固定招呼语）"
+            )
 
     # BOSS 2026-08 改版后需要先点击“继续沟通”才能进入聊天页。
     await finding_jobs.dismiss_greeting_dialog(timeout=5)
@@ -862,6 +868,12 @@ async def _send_via_contact_with_image_failure_log(
     details: dict,
     image_fields: dict,
 ) -> None:
+    """执行发送并把图片模式下的失败写入审计日志。
+
+    按产品约定，图片发送失败会继续上抛给主循环、终止本次运行（而不是跳过
+    当前岗位继续群发）：此时可能已经发出固定招呼语，需要用户先检查 BOSS 会话
+    再决定是否重跑，避免无人值守地产生更多半成功触达。
+    """
     try:
         if image_mode == "off":
             await click_contact_and_send_response(response)

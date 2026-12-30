@@ -210,7 +210,7 @@ send:
 ```
 
 - `image_mode: off`（默认）保持原有行为；`with_greeting` 会先发固定招呼语，再发图片；`image_only` 只发图片。
-- GUI 上传的图片保存在 `./send_images/<profile>/`（已加入 `.gitignore`），profile 里只保存相对路径；每个 profile 只保留一张图。
+- GUI 上传的图片保存在 `./send_images/<profile>/`（已加入 `.gitignore`），profile 里保存本机路径（CLI 手工填写时也支持相对路径）；每个 profile 只保留一张图。
 - 支持 JPG / PNG / GIF，单张不超过 10 MB；一张图随一次岗位触达发送，仍受单次/每日发送上限和随机等待约束。
 - 扫描模式和 Dry-run 不发送图片；逐条审核模式会在确认卡片里显示将发送的图片预览。
 - 图片通过 BOSS 网页聊天的图片入口发送。如果固定招呼语已经发出而图片发送失败，本次运行会停止并报错，不会记为完整成功。

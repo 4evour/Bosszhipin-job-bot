@@ -139,10 +139,12 @@ def save_send_image(
     profile_dir = Path(images_dir) / profile.strip()
     profile_dir.mkdir(parents=True, exist_ok=True)
     target = profile_dir / safe_name
+    if target.is_dir():
+        raise ValueError(f"发送图片保存路径被同名目录占用：{target}")
     tmp_target = profile_dir / f".{safe_name}.tmp"
-    tmp_target.write_bytes(raw)
     try:
         # 先落临时文件并原子替换同名目标；写失败不会先删掉旧图。
+        tmp_target.write_bytes(raw)
         tmp_target.replace(target)
     except Exception:
         tmp_target.unlink(missing_ok=True)
@@ -155,7 +157,7 @@ def save_send_image(
                 # 新图已经写入成功；旧文件清理失败不影响本次保存。
                 pass
     return {
-        "path": target.as_posix(),
+        "path": target.resolve().as_posix(),
         "name": safe_name,
         "size": len(raw),
         "format": fmt,
@@ -203,10 +205,20 @@ def _decode_image_base64(data_base64: str) -> bytes:
     if not raw:
         raise ValueError("图片文件为空")
     if raw.startswith("data:"):
-        _header, _separator, raw = raw.partition(",")
+        header, separator, payload = raw.partition(",")
+        if (
+            not separator
+            or not header.lower().startswith("data:image/")
+            or ";base64" not in header.lower()
+        ):
+            raise ValueError("图片数据格式无效")
+        raw = payload
     raw = re.sub(r"\s+", "", raw)
-    if len(raw) > (MAX_SEND_IMAGE_BYTES * 4 // 3) + 16:
+    if len(raw) > ((MAX_SEND_IMAGE_BYTES + 2) // 3) * 4:
         raise ValueError("图片不能超过 10 MB，请压缩后再上传")
+    # 兼容 URL-safe base64 / 省略 padding 的调用方。
+    raw = raw.replace("-", "+").replace("_", "/")
+    raw += "=" * (-len(raw) % 4)
     try:
         data = base64.b64decode(raw, validate=True)
     except (binascii.Error, ValueError) as exc:
@@ -228,7 +240,7 @@ def _detect_send_image_type(data: bytes) -> tuple[str, str, str]:
 def _safe_send_image_name(filename: str, ext: str) -> str:
     raw = str(filename or "").replace("\\", "/").split("/")[-1].strip()
     stem = Path(raw).stem if raw else ""
-    stem = re.sub(r"[^\w\u4e00-\u9fff .-]", "_", stem, flags=re.UNICODE)
+    stem = re.sub(r"[^\w -]", "_", stem, flags=re.UNICODE)
     stem = stem.strip(" .")[:60] or "send_image"
     if stem.upper() in _RESERVED_WINDOWS_STEMS:
         stem = f"image_{stem}"

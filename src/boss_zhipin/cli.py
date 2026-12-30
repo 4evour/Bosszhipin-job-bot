@@ -117,7 +117,8 @@ def apply_profile_to_env(
             )
         image_path = next((item for item in candidates if item.is_file()), None)
         if image_path is None:
-            print(f"[ERROR] 找不到发送图片文件：{candidates[0]}")
+            tried = "、".join(str(item) for item in candidates)
+            print(f"[ERROR] 找不到发送图片文件：{tried}")
             sys.exit(1)
         if image_path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".gif"}:
             print(f"[ERROR] 发送图片格式不支持：{image_path}")
@@ -127,11 +128,14 @@ def apply_profile_to_env(
         os.environ.pop("BOSS_SEND_IMAGE_FILE", None)
 
     greeting_file = str(send_config.get("greeting_file") or "").strip()
-    if greeting_file:
+    if mode == "scan":
+        # 扫描模式不发送任何消息，既不要求图片也不要求招呼语文件。
+        os.environ.pop("BOSS_FIXED_GREETING", None)
+    elif greeting_file:
         greeting_path = Path(greeting_file)
         if not greeting_path.is_absolute():
             greeting_path = Path(base_dir) / greeting_path
-        if configured_image_mode == "image_only" and not greeting_path.is_file():
+        if image_mode == "image_only" and not greeting_path.is_file():
             # 仅图片模式不发送固定招呼语，可以没有招呼语文件。
             os.environ.pop("BOSS_FIXED_GREETING", None)
         else:
