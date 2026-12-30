@@ -35,5 +35,10 @@ describe("optionLabel", () => {
     expect(translate("zh", "sendImage.review.previewUnavailable", { name: "a.png" })).toBe(
       "图片预览不可用：a.png",
     );
+    expect(translate("zh", "message.saved")).toBe("profile 和招呼语已保存");
+    expect(translate("zh", "message.savedWithImage")).toBe(
+      "profile、招呼语和图片设置已保存",
+    );
+    expect(translate("en", "sendImage.switchBlocked")).toContain("Image upload");
   });
 });

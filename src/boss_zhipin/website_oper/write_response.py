@@ -861,12 +861,18 @@ async def send_response_and_go_back(
 ) -> None:
     """在 BOSS 聊天页按计划发送（招呼语和/或图片），然后退回列表。
 
-    图片发送失败时抛出带“固定招呼语已发送 / 未发送固定招呼语”上下文的错误，
-    让主循环停止并把半成功状态暴露在日志和错误事件里。
+    图片发送失败时抛出带“固定招呼语已发送 / 未确认固定招呼语状态”上下文的
+    错误，让主循环停止并把半成功状态暴露在日志和错误事件里。仅图片模式下
+    BOSS 仍可能自动发送平台预设招呼语，因此不能断言“未发送招呼语”。
     """
     if greeting_already_sent:
         # “已由 BOSS 发出”与“本次还要再发”语义互斥，入口处直接收敛，防止
         # 调用方漏传 send_greeting=False 时把固定招呼语重复发给同一招聘者。
+        if send_greeting:
+            log.warning(
+                "检测到 greeting_already_sent 与 send_greeting 冲突："
+                "招呼语已由 BOSS 发送，本次不再重复发送"
+            )
         send_greeting = False
     if send_greeting and not str(response or "").strip():
         raise RuntimeError("固定招呼语为空，拒绝发送空消息")
@@ -878,7 +884,7 @@ async def send_response_and_go_back(
         try:
             await finding_jobs.send_chat_image(image_path)
         except Exception as e:  # noqa: BLE001 - 转成用户能看懂的失败阶段
-            phase = "固定招呼语已发送" if greeting_sent else "未发送固定招呼语"
+            phase = "固定招呼语已发送" if greeting_sent else "未确认固定招呼语状态"
             log.error("图片发送失败（%s）：%s", phase, e)
             raise RuntimeError(f"图片发送失败（{phase}）：{e}") from e
     await finding_jobs.click_send_resume(timeout=5)

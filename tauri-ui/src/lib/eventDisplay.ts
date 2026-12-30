@@ -77,7 +77,8 @@ export function formatEventForDisplay(
       const imageMode = text(payload.image_mode);
       const imageFile = text(payload.image_file);
       const suffix = index ? ` #${index}` : "";
-      const hasImage = IMAGE_SEND_MODES.has(imageMode);
+      // 后端只有 image_file 非空时才真正发图；与 ReviewCard 的判定保持一致。
+      const hasImage = IMAGE_SEND_MODES.has(imageMode) && Boolean(imageFile);
       if (status === "sent" && hasImage) {
         const imageOnly = imageMode === "image_only";
         return view(

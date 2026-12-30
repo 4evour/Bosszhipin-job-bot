@@ -1279,10 +1279,11 @@ def test_send_response_image_failure_reports_partial_greeting(monkeypatch, tmp_p
                 "hello", image_path=str(image)
             )
 
-        with pytest.raises(RuntimeError, match="未发送固定招呼语"):
+        with pytest.raises(RuntimeError, match="未确认固定招呼语状态") as exc:
             await write_response.send_response_and_go_back(
                 "", image_path=str(image), send_greeting=False
             )
+        assert "未发送固定招呼语" not in str(exc.value)
 
         assert calls == ["text", "image", "image"]
 
@@ -1290,7 +1291,7 @@ def test_send_response_image_failure_reports_partial_greeting(monkeypatch, tmp_p
 
 
 def test_send_response_guards_empty_greeting_and_already_sent_flag(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, caplog
 ):
     async def scenario():
         calls: list[str] = []
@@ -1330,6 +1331,7 @@ def test_send_response_guards_empty_greeting_and_already_sent_flag(
             greeting_already_sent=True,
         )
         assert calls == ["image"]
+        assert "greeting_already_sent 与 send_greeting 冲突" in caplog.text
 
     asyncio.run(scenario())
 

@@ -219,6 +219,24 @@ def test_get_send_image_explains_path_from_other_workdir(tmp_path, monkeypatch):
     assert relative_preview["name"] == "resume.png"
 
 
+def test_get_send_image_checks_size_before_reading(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    saved = save_send_image("gui-default", "resume.png", _b64(PNG_BYTES))
+    monkeypatch.setattr(profile_io, "MAX_SEND_IMAGE_BYTES", len(PNG_BYTES) - 1)
+    reads: list[object] = []
+
+    def read_spy(self):
+        reads.append(self)
+        raise AssertionError("超限文件不应被读入内存")
+
+    monkeypatch.setattr(profile_io.Path, "read_bytes", read_spy)
+
+    with pytest.raises(ValueError, match="10 MB"):
+        get_send_image(saved["path"])
+
+    assert reads == []
+
+
 def test_get_send_image_reads_data_url_prefix_sent_by_browser(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     prefix = "data:image/png;base64,"

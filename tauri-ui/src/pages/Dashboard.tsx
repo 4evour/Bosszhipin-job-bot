@@ -4,6 +4,8 @@ import { ipc, type BrowserChoice, type LoadedProfile, type ProfileSummary, type 
 import { LANGS, optionLabel, type Lang } from "../lib/i18n";
 import {
   buildProfileData,
+  DEFAULT_PROFILE_NAME,
+  resolveProfileName,
   toggleCsvValue,
   type FilterPolicy,
   type ImageSendMode,
@@ -16,7 +18,6 @@ import { eventLogLine, formatEventForDisplay } from "../lib/eventDisplay";
 import { latestPayloadForJob } from "../lib/runView";
 import { useRunStore, useT } from "../store";
 
-const DEFAULT_PROFILE_NAME = "gui-default";
 const DEFAULT_GREETING =
   "";
 
@@ -133,7 +134,7 @@ export default function Dashboard() {
   const imageUploadTokenRef = useRef(0);
   const imageOnly = imageEnabled && imageSendMode === "image_only";
   const greetingSkipped = imageOnly && mode !== "scan";
-  const imageTargetProfile = profileName.trim() || DEFAULT_PROFILE_NAME;
+  const imageTargetProfile = resolveProfileName(profileName);
   const imageModesDisabled = !imageEnabled || running || imageBusy;
 
   useEffect(() => {
@@ -190,6 +191,7 @@ export default function Dashboard() {
     : t("status.idle");
 
   async function refreshProfiles(preferredName?: string) {
+    if (imageBusy) return;
     try {
       const result = await ipc.listProfiles();
       setProfiles(result.profiles);
@@ -209,6 +211,12 @@ export default function Dashboard() {
   }
 
   async function loadProfile(name: string) {
+    if (imageBusy) {
+      // 上传进行中禁止回填 profile：旧上传的落盘/预览结果必须还能写回发起时
+      // 的目标 profile，避免文件写入旧目录却因 token 失效成为孤立图片。
+      setMessage(t("sendImage.switchBlocked"));
+      return;
+    }
     try {
       const profile = await ipc.getProfile(name);
       hydrateFromProfile(profile);
@@ -339,10 +347,10 @@ export default function Dashboard() {
       if (!imageOnly) {
         await ipc.saveGreeting(greeting.trim(), greetingPath.trim() || "./greetings/default.txt");
       }
-      const savedName = profileName.trim() || DEFAULT_PROFILE_NAME;
+      const savedName = resolveProfileName(profileName);
       await ipc.saveProfile(savedName, currentProfileData());
       await refreshProfiles(savedName);
-      setMessage(t("message.saved"));
+      setMessage(imageEnabled ? t("message.savedWithImage") : t("message.saved"));
     } catch (err) {
       setMessage(t("message.saveFailed", { error: String(err) }));
     } finally {
@@ -381,7 +389,8 @@ export default function Dashboard() {
       if (mode !== "scan" && !imageOnly) {
         await ipc.saveGreeting(greeting.trim(), greetingPath.trim() || "./greetings/default.txt");
       }
-      await ipc.saveProfile(profileName.trim(), currentProfileData());
+      const runProfileName = resolveProfileName(profileName);
+      await ipc.saveProfile(runProfileName, currentProfileData());
       clear();
       setRunning(true);
       const progressChannel = new Channel<ProgressEvent>((ev) => {
@@ -395,7 +404,7 @@ export default function Dashboard() {
         usrName: usrName.trim(),
         label: label.trim(),
         dryRun,
-        profile: profileName.trim(),
+        profile: runProfileName,
         useCurrentPage: true,
       };
       await ipc.startRun(config, progressChannel, logChannel);
@@ -629,6 +638,8 @@ export default function Dashboard() {
                 <select
                   className="field-select"
                   value={profileName}
+                  disabled={imageBusy}
+                  title={imageBusy ? t("sendImage.switchBlocked") : undefined}
                   onChange={(event) => {
                     const next = event.target.value;
                     setProfileName(next);
@@ -649,6 +660,8 @@ export default function Dashboard() {
                 <input
                   className="field-input"
                   value={profileName}
+                  disabled={imageBusy}
+                  title={imageBusy ? t("sendImage.switchBlocked") : undefined}
                   onChange={(e) => setProfileName(e.target.value)}
                   placeholder="gui-default"
                 />

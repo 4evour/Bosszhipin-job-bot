@@ -1281,7 +1281,7 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
                 f"查找 BOSS 聊天图片上传入口失败：{find_error}"
             ) from find_error
         raise RuntimeError(
-            "未找到 BOSS 聊天图片上传入口（.btn-sendimg input[type=file]）"
+            f"未找到 BOSS 聊天图片上传入口（{_CHAT_IMAGE_INPUT_SELECTOR}）"
         )
 
     try:
@@ -1291,7 +1291,7 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    zero_message_polls = 0
+    last_state: str | None = None
     while loop.time() < deadline:
         await asyncio.sleep(0.5)
         remaining = deadline - loop.time()
@@ -1300,23 +1300,16 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
         current, current_total = await _read_self_chat_image_state(
             timeout=min(5.0, remaining)
         )
-        if current is None or current_total == 0:
-            # 页面未渲染完成或聊天消息选择器失效时，count/total 会同时为 0。
-            # 短暂等待重试；持续读不到任何消息项时给出明确原因，避免把
-            # DOM 问题伪装成 30 秒上传超时。
-            zero_message_polls += 1
-            if zero_message_polls >= 10:
-                if current is None:
-                    raise RuntimeError(
-                        "无法读取聊天消息状态（页面未响应或 BOSS 聊天 DOM 可能已改版），"
-                        "无法确认图片是否已发送"
-                    )
-                raise RuntimeError(
-                    "未检测到聊天消息列表（.message-item）：页面可能未加载完成，"
-                    "或 BOSS 聊天 DOM 已改版，无法确认图片是否已发送"
-                )
+        if current is None:
+            # 读取失败/超时不等于 0 张图；在完整 timeout 内继续重试，避免把
+            # 页面短暂卡顿误判成 DOM 改版。
+            last_state = "unreadable"
             continue
-        zero_message_polls = 0
+        if current_total == 0:
+            # 页面可能尚未渲染出聊天消息项，同样重试到 deadline。
+            last_state = "empty_chat"
+            continue
+        last_state = "readable"
         if current > baseline:
             log.info(
                 "已发送图片：%s（聊天区图片消息 %d -> %d）",
@@ -1326,6 +1319,16 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
             )
             await asyncio.sleep(1)
             return
+    if last_state == "unreadable":
+        raise RuntimeError(
+            "无法读取聊天消息状态（页面未响应或 BOSS 聊天 DOM 可能已改版），"
+            "无法确认图片是否已发送"
+        )
+    if last_state == "empty_chat":
+        raise RuntimeError(
+            "未检测到聊天消息列表（.message-item）：页面可能未加载完成，"
+            "或 BOSS 聊天 DOM 已改版，无法确认图片是否已发送"
+        )
     raise RuntimeError(
         f"发送图片超时（{timeout:g} 秒内未在聊天区看到新的图片消息）：{path.name}。"
         "请检查 BOSS 是否提示图片上限、格式受限或上传失败。"

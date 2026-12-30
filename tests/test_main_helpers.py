@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -184,7 +185,10 @@ class TestApplyProfileToEnv:
             )
 
         assert exc.value.code == 1
-        assert "找不到招呼语文件" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "找不到招呼语文件" in out
+        assert str(tmp_path / "missing.txt") in out
+        assert str(Path.cwd() / "missing.txt") in out
 
     def test_image_profile_sets_mode_and_absolute_image_path(
         self, monkeypatch, tmp_path

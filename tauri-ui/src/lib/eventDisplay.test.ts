@@ -89,6 +89,24 @@ describe("formatEventForDisplay", () => {
     expect(view.severity).toBe("success");
   });
 
+  it("does not claim an image was sent when image_file is missing", () => {
+    const view = formatEventForDisplay({
+      kind: "letter_sent",
+      ts_local: "2026-12-30 23:41:30",
+      payload: {
+        index: 13,
+        status: "sent",
+        image_mode: "image_only",
+        image_file: "",
+        match_explanation: "只看岗位名称命中关键词「AI」",
+      },
+    });
+
+    expect(view.title).toBe("已发送招呼语 #13");
+    expect(view.summary).not.toContain("resume.png");
+    expect(view.summary).not.toContain("仅图片");
+  });
+
   it("marks planned image in dry-run events", () => {
     const view = formatEventForDisplay({
       kind: "letter_sent",

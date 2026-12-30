@@ -4,6 +4,12 @@ export type Scope = "title" | "description" | "title_description" | "location" |
 export type FilterPolicy = "warning" | "strict";
 export type ImageSendMode = "with_greeting" | "image_only";
 
+export const DEFAULT_PROFILE_NAME = "gui-default";
+
+export function resolveProfileName(name: string) {
+  return name.trim() || DEFAULT_PROFILE_NAME;
+}
+
 export type RuleForm = {
   requiredKeywords: string;
   anyKeywords: string;
