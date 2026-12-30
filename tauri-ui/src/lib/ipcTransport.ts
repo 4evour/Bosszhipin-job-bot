@@ -64,7 +64,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 function hasReplayableBody(input: RequestInfo | URL, init?: RequestInit): boolean {
   // Request 每次尝试前会 clone()，body 可重放；init.body 只有在明确是
   // 单次消费的 ReadableStream 时才判定不可重放（无 ReadableStream 的环境视为可重放）。
-  if (typeof Request !== "undefined" && input instanceof Request) return true;
+  if (typeof Request !== "undefined" && input instanceof Request) return !input.bodyUsed;
   return typeof ReadableStream === "undefined" || !(init?.body instanceof ReadableStream);
 }
 
@@ -90,8 +90,9 @@ export function installIpcFetchRetry(
       typeof Request !== "undefined" && input instanceof Request ? input.clone() : input;
     let attempt = 0;
     for (;;) {
-      const attemptInput = makeAttemptInput();
+      const attemptInput = canRetry ? makeAttemptInput() : input;
       try {
+        // 只对 fetch 层的 reject 重试；HTTP 响应（含 5xx）交给 Tauri 的 IPC 协议层处理。
         return await boundOriginal(attemptInput, init);
       } catch (error) {
         if (!canRetry || isAbortError(error)) throw error;

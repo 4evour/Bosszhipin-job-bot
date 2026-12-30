@@ -158,6 +158,23 @@ describe("installIpcFetchRetry", () => {
     uninstall();
   });
 
+  it("does not clone or retry a Request whose body was already consumed", async () => {
+    const request = new Request("http://ipc.localhost/plugin%3Apytauri%7Cpyfunc", {
+      method: "POST",
+      body: "payload",
+    });
+    await request.text();
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const target = targetWith(fetchMock);
+    const uninstall = installIpcFetchRetry({ target, delaysMs: [0] });
+
+    await expect(target.fetch(request)).rejects.toThrow("Failed to fetch");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(request);
+    uninstall();
+  });
+
   it("stops waiting for a retry when the request is aborted", async () => {
     const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
     const target = targetWith(fetchMock);
