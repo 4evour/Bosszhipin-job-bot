@@ -12,16 +12,16 @@
 
 export const IPC_RETRY_DELAYS_MS = [100, 250, 500, 1000] as const;
 
-const TAURI_IPC_URL_RE = /^(?:https?:\/\/ipc\.localhost(?::\d+)?\/|ipc:\/\/localhost(?::\d+)?\/)/i;
+const TAURI_IPC_URL_RE = /^(?:https?:\/\/ipc\.localhost|ipc:\/\/localhost)(?::\d+)?(?:\/|[?#]|$)/i;
 
 export function isTauriIpcUrl(input: RequestInfo | URL): boolean {
-  let url: string;
+  let url = "";
   if (typeof input === "string") {
     url = input;
   } else if (input instanceof URL) {
     url = input.href;
-  } else {
-    url = input.url;
+  } else if (input && typeof input === "object" && "url" in input) {
+    url = String(input.url ?? "");
   }
   return TAURI_IPC_URL_RE.test(url);
 }
@@ -72,6 +72,7 @@ export function installIpcFetchRetry(
   options: { target?: FetchTarget; delaysMs?: readonly number[] } = {},
 ): () => void {
   const target = options.target ?? (globalThis as unknown as FetchTarget);
+  if (typeof target.fetch !== "function") return () => {};
   const currentFetch = target.fetch as RetryMarkedFetch;
   // 入口可能被 Vite HMR 重新执行；先卸掉旧包装再装新的，避免重试层层叠加。
   currentFetch.__tauriIpcFetchRetryUninstall?.();
@@ -95,7 +96,7 @@ export function installIpcFetchRetry(
         if (!canRetry || isAbortError(error)) throw error;
         if (attempt >= delays.length) {
           console.warn(
-            `[ipc] fetch failed after ${attempt + 1} attempts; Tauri will fall back to postMessage`,
+            `[ipc] fetch failed after ${delays.length + 1} attempt(s); Tauri will fall back to postMessage`,
             error,
           );
           throw error;

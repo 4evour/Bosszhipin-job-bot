@@ -10,6 +10,8 @@ describe("isTauriIpcUrl", () => {
     expect(isTauriIpcUrl("http://ipc.localhost/plugin%3Apytauri%7Cpyfunc")).toBe(true);
     expect(isTauriIpcUrl("https://ipc.localhost/plugin%3Apytauri%7Cpyfunc")).toBe(true);
     expect(isTauriIpcUrl("ipc://localhost/plugin%3Apytauri%7Cpyfunc")).toBe(true);
+    expect(isTauriIpcUrl("http://ipc.localhost")).toBe(true);
+    expect(isTauriIpcUrl("http://ipc.localhost:1420?x=1")).toBe(true);
     expect(isTauriIpcUrl(new URL("http://ipc.localhost/x"))).toBe(true);
     expect(isTauriIpcUrl(new Request("http://ipc.localhost/x"))).toBe(true);
   });
@@ -18,6 +20,7 @@ describe("isTauriIpcUrl", () => {
     expect(isTauriIpcUrl("http://localhost:1420/src/main.tsx")).toBe(false);
     expect(isTauriIpcUrl("http://ipc.localhost.evil.test/x")).toBe(false);
     expect(isTauriIpcUrl("https://example.test/ipc.localhost")).toBe(false);
+    expect(isTauriIpcUrl({} as unknown as RequestInfo)).toBe(false);
   });
 });
 
@@ -63,6 +66,7 @@ describe("installIpcFetchRetry", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(String(warnSpy.mock.calls[0][0])).toContain("3 attempt(s)");
     warnSpy.mockRestore();
     uninstall();
   });
@@ -168,6 +172,14 @@ describe("installIpcFetchRetry", () => {
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     uninstall();
+  });
+
+  it("is a no-op when fetch is unavailable", () => {
+    const target = { fetch: undefined as unknown as typeof fetch };
+    const uninstall = installIpcFetchRetry({ target });
+
+    expect(target.fetch).toBeUndefined();
+    expect(() => uninstall()).not.toThrow();
   });
 
   it("passes a successful IPC request straight through", async () => {
