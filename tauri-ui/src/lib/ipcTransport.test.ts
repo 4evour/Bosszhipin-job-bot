@@ -174,6 +174,22 @@ describe("installIpcFetchRetry", () => {
     uninstall();
   });
 
+  it("stops waiting for a retry when aborted with a custom reason", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const target = targetWith(fetchMock);
+    const uninstall = installIpcFetchRetry({ target, delaysMs: [200] });
+    const controller = new AbortController();
+
+    const pending = target.fetch("http://ipc.localhost/plugin%3Apytauri%7Cpyfunc", {
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort("cancelled"), 10);
+
+    await expect(pending).rejects.toBe("cancelled");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    uninstall();
+  });
+
   it("is a no-op when fetch is unavailable", () => {
     const target = { fetch: undefined as unknown as typeof fetch };
     const uninstall = installIpcFetchRetry({ target });

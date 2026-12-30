@@ -62,7 +62,8 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 function hasReplayableBody(input: RequestInfo | URL, init?: RequestInit): boolean {
-  // Request 每次尝试前会 clone()，body 可重放；init.body 的流消费一次就没了。
+  // Request 每次尝试前会 clone()，body 可重放；init.body 只有在明确是
+  // 单次消费的 ReadableStream 时才判定不可重放（无 ReadableStream 的环境视为可重放）。
   if (typeof Request !== "undefined" && input instanceof Request) return true;
   return typeof ReadableStream === "undefined" || !(init?.body instanceof ReadableStream);
 }
