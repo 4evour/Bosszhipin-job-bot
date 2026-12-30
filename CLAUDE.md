@@ -36,6 +36,49 @@
   letter 生成那一步。
 - 中文注释 OK，但是变量名 / 函数名 **必须用英文**。
 
+## 多会话并行开发（强制）
+
+这个项目会同时开多个 AI 会话开发不同功能。**每个会话必须使用自己的 git worktree + 独立分支**，
+禁止直接在主工作区（`main`）改代码；也不要多个会话共用一个目录靠 `git checkout` 切分支——
+所有会话共享同一个检出，切换分支和未提交改动会互相覆盖、混在一起。
+
+### 开工前：进入独立 worktree
+
+- **DSH Desktop**：新建会话时勾选「新建工作树」（需在插件页启用官方「变更请求与工作树」）。
+  会话会自动在 `.agents/worktrees/<name>` 建目录并从当前分支拉独立分支（默认
+  `dsh-<会话id>-<随机>`）；想用规范分支名，在基准分支菜单最后一项「指定新分支名称…」里填
+  `feat/xxx` 等。
+- **其他工具 / 手动**：在仓库根目录执行：
+
+  ```bash
+  git worktree add -b feat/<task> .agents/worktrees/<task> main
+  cd .agents/worktrees/<task>
+  ```
+
+- 已经在主工作区开着的会话：先让该会话把改动提交到自己的分支，再用 `enter_worktree` 工具或
+  上面的命令迁移；不要把未提交改动直接丢在 `main` 里。
+- 新 worktree 不会复制被 `.gitignore` 忽略的文件（`.venv/`、`.env`、`chrome_profile*/`、
+  `logs/`、个人 profile、`resume/*.pdf` 等）。需要跑测试 / 程序时在本 worktree 内重新
+  `uv sync`，并按需准备本地配置（复制或软链接，**不要提交**）。
+
+### 开发中：只动自己的 worktree
+
+- 开工先确认 `git branch --show-current` 不是 `main`，并用 `git status` 看清已有改动。
+- 只改自己 worktree 里的文件；**不要**切主工作区的分支，**不要**碰其他 worktree，**不要**提交
+  或清理别人留在 `main` 里的未提交文件（例如 `research/` 下的临时产物）。
+- 分支命名沿 `CONTRIBUTING.md`：`fix/<简短描述>` / `feat/<简短描述>` / `docs/<简短描述>` /
+  `chore/<简短描述>` / `refactor/<简短描述>`。
+- 提交前在各自 worktree 里跑测试（`uv run pytest tests/ -v`）；一个 commit 只做一件事。
+
+### 合并与清理
+
+- 合并前先同步主干：`git fetch origin && git rebase origin/main`（或 `git merge origin/main`），
+  在各自分支解决冲突，再合并 / 开 PR。不要直接改 `main`。
+- 主工作区的 `main` 保持干净，只做集成。合并后清理：`git worktree remove .agents/worktrees/<task>`
+  （分支与提交保留；未提交改动会随目录删除而丢失）。
+- DSH 在归档会话时会自动回收干净且无人引用的工作树；分支与提交保留，被忽略的文件会随目录删除。
+- `.agents/worktrees/` 是 worktree 池（内部 `.gitignore` 为 `*`），不要提交其中内容。
+
 ## 项目结构
 
 ```

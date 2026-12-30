@@ -25,7 +25,7 @@ cd BossZhiPin_Job_Search
 # 2. 装依赖
 uv sync
 
-# 3. 起独立分支
+# 3. 起独立分支（多会话并行时用独立 worktree，见下方“多会话 / 并行开发”）
 git checkout -b fix/some-bug      # bug 修复
 git checkout -b feat/new-provider # 新功能
 git checkout -b docs/wiki-typo    # 文档
@@ -50,6 +50,32 @@ gh pr create
 - `docs/<简短描述>` —— 文档
 - `chore/<简短描述>` —— 杂活（CI / lint / 依赖升级）
 - `refactor/<简短描述>` —— 重构（不改外部行为）
+
+## 多会话 / 并行开发
+
+同一台机器同时开多个会话（人或 AI）开发不同任务时，**不要共用一个工作目录切分支**：所有会话
+共享同一个检出，`git checkout` 会互相影响，未提交改动也会混在一起。每个任务使用独立 worktree
+（独立目录 + 独立分支）：
+
+```bash
+# 在仓库根目录执行；<task> 用分支名里的简短描述
+git worktree add -b feat/<task> .agents/worktrees/<task> main
+cd .agents/worktrees/<task>
+uv sync   # 新 worktree 不含 .venv / .env / chrome_profile 等被忽略文件
+
+# ... 开发、测试、提交 ...
+
+# 合并后清理 worktree（分支保留）
+git worktree remove .agents/worktrees/<task>
+```
+
+- 只在自己的 worktree 里改文件；不要切主工作区的分支，不要动其他 worktree，不要提交或清理
+  别人留在主工作区的未提交改动。
+- 分支命名沿用上面的约定；提交前在各自 worktree 跑 `uv run pytest tests/ -v`。
+- 合并前先同步 `main`（`git fetch origin && git rebase origin/main`），在各自分支解决冲突。
+- 主工作区的 `main` 保持干净，只做集成；`.agents/worktrees/` 已被内部 `.gitignore` 忽略。
+- 使用 DSH Desktop 时，可在插件页启用官方「变更请求与工作树」，新建会话勾选「新建工作树」即可
+  自动创建 worktree 与分支（详见 [`CLAUDE.md`](CLAUDE.md)）。
 
 ## Commit 信息
 
