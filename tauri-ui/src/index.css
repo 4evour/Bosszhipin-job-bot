@@ -254,6 +254,7 @@
   }
 }
 
+@layer components {
 /* ---------- 发送图片（固定单图） ---------- */
 
 .send-image-sr-only {
@@ -264,6 +265,7 @@
   margin: -1px;
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
 }
@@ -296,6 +298,11 @@
 .send-image-upload:hover:not(:disabled) .send-image-upload-glyph {
   border-color: var(--signal);
   color: var(--signal);
+}
+
+.send-image-upload > span:last-child {
+  min-width: 0;
+  flex: 1;
 }
 
 .send-image-upload:disabled {
@@ -372,10 +379,9 @@
 
 .send-image-thumb-btn img {
   display: block;
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .send-image-tag {
@@ -479,6 +485,7 @@
   align-items: flex-start;
   gap: 10px;
   min-height: 0;
+  border: 1px solid var(--grid);
   cursor: pointer;
 }
 
@@ -613,4 +620,5 @@
     width: 100%;
     height: 180px;
   }
+}
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
-import { ipc, type BrowserChoice, type LoadedProfile, type ProfileSummary, type ProgressEvent, type RunConfig } from "../lib/ipc";
+import { ipc, type BrowserChoice, type LoadedProfile, type ProfileSummary, type ProgressEvent, type RunConfig, type SendImageInfo } from "../lib/ipc";
 import { LANGS, optionLabel, type Lang } from "../lib/i18n";
 import {
   buildProfileData,
@@ -52,7 +52,8 @@ function formatBytes(bytes: number) {
 }
 
 function imageMeta(image: { format: string; width: number; height: number; size: number }) {
-  return `${image.format} · ${image.width} × ${image.height} · ${formatBytes(image.size)}`;
+  const dimensions = image.width && image.height ? `${image.width} × ${image.height} · ` : "";
+  return `${image.format} · ${dimensions}${formatBytes(image.size)}`;
 }
 
 function readFileAsDataUrl(file: File) {
@@ -214,6 +215,12 @@ export default function Dashboard() {
     }
   }
 
+  function resetImagePreview() {
+    imageLoadTokenRef.current += 1;
+    setImagePreview(null);
+    setImageError(null);
+  }
+
   async function hydrateImage(profileData: Record<string, unknown>) {
     const token = imageLoadTokenRef.current + 1;
     imageLoadTokenRef.current = token;
@@ -271,9 +278,7 @@ export default function Dashboard() {
     setImageSendMode(imageMode === "image_only" ? "image_only" : "with_greeting");
     setImageFile(asString(send.image_file, ""));
     // 允许保留已上传图片但关闭发送（image_mode=off）；重新勾选后无需重传。
-    imageLoadTokenRef.current += 1;
-    setImagePreview(null);
-    setImageError(null);
+    resetImagePreview();
     setRule({
       requiredKeywords: joinKeywords(required.keywords, rule.requiredKeywords),
       anyKeywords: joinKeywords(any.keywords, rule.anyKeywords),
@@ -315,7 +320,7 @@ export default function Dashboard() {
       setMessage(t("sendImage.uploading"));
       return;
     }
-    if (imageEnabled && !imageFile) {
+    if (mode !== "scan" && imageEnabled && !imageFile) {
       setMessage(imageError || t("validation.imageMissing"));
       return;
     }
@@ -463,11 +468,8 @@ export default function Dashboard() {
       setImageError(t("sendImage.error.size"));
       return;
     }
-    const profile = profileName.trim();
-    if (!profile) {
-      setImageError(t("validation.profileName"));
-      return;
-    }
+    // 与 saveConfig 的 savedName 保持同一规则，避免图片写到另一个 profile 目录。
+    const profile = profileName.trim() || DEFAULT_PROFILE_NAME;
     setImageBusy(true);
     setImageError(null);
     let dataUrl = "";
@@ -478,14 +480,26 @@ export default function Dashboard() {
       setImageError(t("sendImage.error.read"));
       return;
     }
+    let saved: SendImageInfo;
     try {
-      const base64 = dataUrl.match(/^data:image\/[a-z0-9.+-]+;base64,(.+)$/i)?.[1];
-      if (!base64) throw new Error("图片数据格式无效");
-      const saved = await ipc.saveSendImage(profile, file.name, base64);
+      const marker = "base64,";
+      const markerIndex = dataUrl.indexOf(marker);
+      const base64 = markerIndex >= 0 ? dataUrl.slice(markerIndex + marker.length) : "";
+      if (!dataUrl.startsWith("data:image/") || !base64) {
+        throw new Error("图片数据格式无效");
+      }
+      saved = await ipc.saveSendImage(profile, file.name, base64);
+    } catch (err) {
+      setImageBusy(false);
+      setImageError(t("sendImage.error.saveFailed", { error: String(err) }));
+      return;
+    }
+    // 文件已落盘后立即同步 imageFile；预览生成失败不能把保存结果判为失败。
+    imageLoadTokenRef.current += 1;
+    setImageFile(saved.path);
+    setImageError(null);
+    try {
       const dimensions = await loadImageDimensions(dataUrl);
-      imageLoadTokenRef.current += 1;
-      setImageError(null);
-      setImageFile(saved.path);
       setImagePreview({
         path: saved.path,
         name: saved.name,
@@ -495,8 +509,6 @@ export default function Dashboard() {
         width: dimensions.width,
         height: dimensions.height,
       });
-    } catch (err) {
-      setImageError(t("sendImage.error.saveFailed", { error: String(err) }));
     } finally {
       setImageBusy(false);
     }
@@ -504,11 +516,9 @@ export default function Dashboard() {
 
   function removeImage() {
     if (running || imageBusy) return;
-    imageLoadTokenRef.current += 1;
+    resetImagePreview();
     // 这里只解除当前 profile 对图片的引用；旧文件会在下次上传时被清理。
     setImageFile("");
-    setImagePreview(null);
-    setImageError(null);
   }
 
   function handleImageDrop(event: React.DragEvent<HTMLDivElement>) {
@@ -748,8 +758,13 @@ export default function Dashboard() {
                 if (!running && !imageBusy) setImageDragging(true);
               }}
               onDragLeave={(e) => {
-                const next = e.relatedTarget as Node | null;
-                if (!next || !e.currentTarget.contains(next)) setImageDragging(false);
+                const rect = e.currentTarget.getBoundingClientRect();
+                const outside =
+                  e.clientX <= rect.left ||
+                  e.clientX >= rect.right ||
+                  e.clientY <= rect.top ||
+                  e.clientY >= rect.bottom;
+                if (outside) setImageDragging(false);
               }}
               onDrop={handleImageDrop}
             >
@@ -1086,7 +1101,8 @@ function ReviewCard({
   const details = asRecord(pending.details);
   const imageMode = asString(pending.image_mode, "off");
   const imageFile = asString(pending.image_file, "");
-  const sendsImage = imageMode === "with_greeting" || imageMode === "image_only";
+  const sendsImage =
+    (imageMode === "with_greeting" || imageMode === "image_only") && Boolean(imageFile);
   // 审核事件与图片预览都以文件名为准（后端 payload 取 Path.name）。
   const preview = sendsImage && imagePreview && imagePreview.name === imageFile ? imagePreview : null;
   return (

@@ -33,6 +33,7 @@ from dotenv import load_dotenv
 from boss_zhipin.config.profiles import load_profile
 from boss_zhipin.website_oper.write_response import (
     SEND_IMAGE_MODES,
+    SUPPORTED_SEND_IMAGE_SUFFIXES,
     send_job_descriptions_to_chat,
 )
 
@@ -62,6 +63,37 @@ def parse_args(argv: list[str] | None = None) -> Namespace:
         help="从 profiles 目录加载 YAML 配置，例如 backend-intern",
     )
     return parser.parse_args(argv)
+
+
+def _report_config_error(message: str) -> None:
+    """CLI 打印 + 日志双写；GUI 没有控制台时仍能通过日志桥看到原因。"""
+    print(f"[ERROR] {message}")
+    log.error(message)
+
+
+def _resolve_profile_input_file(
+    raw: str, base_dir: Path
+) -> tuple[Path | None, list[Path]]:
+    """解析 profile 里的文件路径：相对路径依次尝试 base_dir、CWD。
+
+    两处同名文件都存在时记录 warning 并优先 base_dir，避免静默选错。
+    """
+    path = Path(raw)
+    if path.is_absolute():
+        candidates = [path]
+    else:
+        candidates = list(
+            dict.fromkeys([Path(base_dir) / path, Path.cwd() / path])
+        )
+    hits = [item for item in candidates if item.is_file()]
+    if len(hits) > 1:
+        log.warning(
+            "profile 输入文件 %r 命中多个位置，使用 %s，忽略 %s",
+            raw,
+            hits[0],
+            hits[1:],
+        )
+    return (hits[0] if hits else None), candidates
 
 
 def apply_profile_to_env(
@@ -96,7 +128,7 @@ def apply_profile_to_env(
         str(send_config.get("image_mode") or "off").strip().lower() or "off"
     )
     if configured_image_mode not in SEND_IMAGE_MODES:
-        print(f"[ERROR] profile.send.image_mode 不支持：{configured_image_mode}")
+        _report_config_error(f"profile.send.image_mode 不支持：{configured_image_mode}")
         sys.exit(1)
     # 扫描模式不发送任何消息，也不校验图片配置；避免扫描被图片文件问题阻塞。
     image_mode = "off" if mode == "scan" else configured_image_mode
@@ -104,40 +136,34 @@ def apply_profile_to_env(
     image_file = str(send_config.get("image_file") or "").strip()
     if image_mode != "off":
         if not image_file:
-            print("[ERROR] 已启用发送图片，但缺少 profile.send.image_file")
+            _report_config_error("已启用发送图片，但缺少 profile.send.image_file")
             sys.exit(1)
-        raw_image_path = Path(image_file)
-        if raw_image_path.is_absolute():
-            candidates = [raw_image_path]
-        else:
-            candidates = list(
-                dict.fromkeys(
-                    [Path(base_dir) / raw_image_path, Path.cwd() / raw_image_path]
-                )
-            )
-        image_path = next((item for item in candidates if item.is_file()), None)
+        image_path, candidates = _resolve_profile_input_file(image_file, Path(base_dir))
         if image_path is None:
             tried = "、".join(str(item) for item in candidates)
-            print(f"[ERROR] 找不到发送图片文件：{tried}")
+            _report_config_error(f"找不到发送图片文件：{tried}")
             sys.exit(1)
-        if image_path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".gif"}:
-            print(f"[ERROR] 发送图片格式不支持：{image_path}")
+        if image_path.suffix.lower() not in SUPPORTED_SEND_IMAGE_SUFFIXES:
+            _report_config_error(f"发送图片格式不支持：{image_path}")
             sys.exit(1)
         os.environ["BOSS_SEND_IMAGE_FILE"] = str(image_path.resolve())
     else:
         os.environ.pop("BOSS_SEND_IMAGE_FILE", None)
 
     greeting_file = str(send_config.get("greeting_file") or "").strip()
-    if mode == "scan":
-        # 扫描模式不发送任何消息，既不要求图片也不要求招呼语文件。
+    if mode == "scan" or not greeting_file:
+        # 扫描模式不发送任何消息；无 greeting_file 时也显式清空残留值。
         os.environ.pop("BOSS_FIXED_GREETING", None)
-    elif greeting_file:
-        greeting_path = Path(greeting_file)
-        if not greeting_path.is_absolute():
-            greeting_path = Path(base_dir) / greeting_path
-        if image_mode == "image_only" and not greeting_path.is_file():
+    else:
+        greeting_path, greeting_candidates = _resolve_profile_input_file(
+            greeting_file, Path(base_dir)
+        )
+        if greeting_path is None and image_mode == "image_only":
             # 仅图片模式不发送固定招呼语，可以没有招呼语文件。
             os.environ.pop("BOSS_FIXED_GREETING", None)
+        elif greeting_path is None:
+            _report_config_error(f"找不到招呼语文件：{greeting_candidates[0]}")
+            sys.exit(1)
         else:
             os.environ["BOSS_FIXED_GREETING"] = _read_profile_greeting(
                 str(greeting_path), Path(base_dir)

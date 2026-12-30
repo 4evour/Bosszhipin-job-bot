@@ -7,14 +7,18 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 from pathlib import Path
 import re
 from typing import Any
+from uuid import uuid4
 
 import yaml
 
 from boss_zhipin.audit import validate_letter
 from boss_zhipin.config.profiles import load_profile
+
+log = logging.getLogger(__name__)
 
 _PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 DEFAULT_PROFILES_DIR = Path("profiles")
@@ -141,7 +145,7 @@ def save_send_image(
     target = profile_dir / safe_name
     if target.is_dir():
         raise ValueError(f"发送图片保存路径被同名目录占用：{target}")
-    tmp_target = profile_dir / f".{safe_name}.tmp"
+    tmp_target = profile_dir / f".{safe_name}.{uuid4().hex}.tmp"
     try:
         # 先落临时文件并原子替换同名目标；写失败不会先删掉旧图。
         tmp_target.write_bytes(raw)
@@ -155,7 +159,7 @@ def save_send_image(
                 existing.unlink()
             except OSError:
                 # 新图已经写入成功；旧文件清理失败不影响本次保存。
-                pass
+                log.warning("清理旧发送图片失败：%s", existing, exc_info=True)
     return {
         "path": target.resolve().as_posix(),
         "name": safe_name,
@@ -241,7 +245,7 @@ def _safe_send_image_name(filename: str, ext: str) -> str:
     raw = str(filename or "").replace("\\", "/").split("/")[-1].strip()
     stem = Path(raw).stem if raw else ""
     stem = re.sub(r"[^\w -]", "_", stem, flags=re.UNICODE)
-    stem = stem.strip(" .")[:60] or "send_image"
+    stem = stem[:60].strip(" .") or "send_image"
     if stem.upper() in _RESERVED_WINDOWS_STEMS:
         stem = f"image_{stem}"
     return f"{stem}{ext}"

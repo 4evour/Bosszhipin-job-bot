@@ -1003,7 +1003,7 @@ def test_auto_send_policy_matches_title_not_description():
 
 def _write_test_image(tmp_path, name: str = "resume.png"):
     image = tmp_path / name
-    image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+    image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 24 + b"IEND\xaeB`\x82")
     return image
 
 
@@ -1330,8 +1330,9 @@ def test_gui_review_payload_carries_image_fields(monkeypatch):
         assert decision == "send"
         assert captured[0]["image_mode"] == "image_only"
         assert captured[0]["image_file"] == "resume.png"
-        # 仅图片模式不携带空招呼语，避免消费方把空字符串当成异常数据。
-        assert "greeting" not in captured[0]
+        # payload schema 保持稳定：仅图片模式的 greeting 为空串，并由
+        # image_mode 明确语义；消费方按 image_mode 决定是否渲染。
+        assert captured[0]["greeting"] == ""
         requested = [payload for kind, payload in events if kind == "review_requested"]
         assert requested[0]["image_mode"] == "image_only"
         assert requested[0]["image_file"] == "resume.png"
@@ -1397,7 +1398,7 @@ def test_resolve_send_image_returns_absolute_path_and_checks_magic(
     monkeypatch, tmp_path
 ):
     image = tmp_path / "resume.png"
-    image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+    image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 24 + b"IEND\xaeB`\x82")
     monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "with_greeting")
     monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(image))
 

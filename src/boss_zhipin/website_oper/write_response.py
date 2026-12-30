@@ -67,13 +67,28 @@ def _fixed_greeting() -> str:
 
 
 SEND_IMAGE_MODES = ("off", "with_greeting", "image_only")
-_SUPPORTED_SEND_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif"}
-_SEND_IMAGE_SIGNATURES = (
-    b"\x89PNG\r\n\x1a\n",
-    b"\xff\xd8\xff",
-    b"GIF87a",
-    b"GIF89a",
-)
+SUPPORTED_SEND_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif"}
+
+
+def _looks_like_supported_send_image(path: Path) -> bool:
+    """轻量检查图片头尾，拦住扩展名伪造或明显截断的文件。"""
+    try:
+        size = path.stat().st_size
+        if size < 16:
+            return False
+        with path.open("rb") as handle:
+            head = handle.read(8)
+            handle.seek(max(0, size - 16))
+            tail = handle.read(16)
+    except OSError:
+        return False
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return b"IEND" in tail
+    if head.startswith(b"\xff\xd8\xff"):
+        return b"\xff\xd9" in tail
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return tail.rstrip(b"\x00").endswith(b";")
+    return False
 
 
 def _send_image_mode() -> str:
@@ -103,14 +118,9 @@ def _resolve_send_image(mode: str) -> str | None:
         raise RuntimeError(f"解析发送图片路径失败：{raw}（{exc}）") from exc
     if not path.is_file():
         raise RuntimeError(f"找不到发送图片文件：{path}")
-    if path.suffix.lower() not in _SUPPORTED_SEND_IMAGE_SUFFIXES:
+    if path.suffix.lower() not in SUPPORTED_SEND_IMAGE_SUFFIXES:
         raise RuntimeError(f"发送图片格式不支持：{path.suffix or path.name}")
-    try:
-        with path.open("rb") as handle:
-            head = handle.read(8)
-    except OSError as exc:
-        raise RuntimeError(f"读取发送图片失败：{path}（{exc}）") from exc
-    if not any(head.startswith(signature) for signature in _SEND_IMAGE_SIGNATURES):
+    if not _looks_like_supported_send_image(path):
         raise RuntimeError(f"发送图片文件不是有效的 PNG/JPG/GIF：{path}")
     return str(path)
 
@@ -736,11 +746,10 @@ async def _ask_gui_review_decision(
         "job": _job_payload(job),
         "job_description": job_description,
         "details": details,
+        "greeting": greeting,
         "image_mode": image_mode,
         "image_file": image_file,
     }
-    if image_mode != "image_only":
-        payload["greeting"] = greeting
     _emit_progress("review_requested", **payload)
     decision = await review_control.request_review(payload)
     _emit_progress("review_cleared", index=index, decision=decision)
@@ -874,6 +883,8 @@ async def _send_via_contact_with_image_failure_log(
     当前岗位继续群发）：此时可能已经发出固定招呼语，需要用户先检查 BOSS 会话
     再决定是否重跑，避免无人值守地产生更多半成功触达。
     """
+    if image_mode != "off" and not image_path:
+        raise RuntimeError("图片发送模式缺少图片路径，已中止发送")
     try:
         if image_mode == "off":
             await click_contact_and_send_response(response)

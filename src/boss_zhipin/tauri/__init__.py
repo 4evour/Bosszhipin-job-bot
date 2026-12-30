@@ -30,6 +30,7 @@
 
 from os import environ
 from pathlib import Path
+import asyncio
 
 # pytauri 多 example 共存时用，单 example 不需要——保留以匹配官方模板。
 environ.setdefault("_PYTAURI_DIST", "pytauri-wheel")
@@ -38,7 +39,7 @@ import logging
 from typing import Optional
 
 from anyio.from_thread import start_blocking_portal
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 from pytauri import Commands
 from pytauri.ipc import JavaScriptChannelId
@@ -300,14 +301,17 @@ async def save_greeting(body: _SaveGreetingBody) -> dict[str, str]:
     )
 
 
+_MAX_SEND_IMAGE_BASE64_CHARS = ((10 * 1024 * 1024 + 2) // 3) * 4 + 32
+
+
 class _SaveSendImageBody(_CamelModel):
-    profile: str
-    filename: str
-    data_base64: str
+    profile: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    filename: str = Field(min_length=1, max_length=255)
+    data_base64: str = Field(min_length=1, max_length=_MAX_SEND_IMAGE_BASE64_CHARS)
 
 
 class _SendImagePathBody(_CamelModel):
-    path: str
+    path: str = Field(min_length=1, max_length=1024)
 
 
 @commands.command()
@@ -319,7 +323,9 @@ async def save_send_image(body: _SaveSendImageBody) -> dict:
     """
     from boss_zhipin.gui.profile_io import save_send_image as _save_send_image
 
-    return _save_send_image(body.profile, body.filename, body.data_base64)
+    return await asyncio.to_thread(
+        _save_send_image, body.profile, body.filename, body.data_base64
+    )
 
 
 @commands.command()
@@ -331,7 +337,7 @@ async def get_send_image(body: _SendImagePathBody) -> dict:
     """
     from boss_zhipin.gui.profile_io import get_send_image as _get_send_image
 
-    return _get_send_image(body.path)
+    return await asyncio.to_thread(_get_send_image, body.path)
 
 
 @commands.command()

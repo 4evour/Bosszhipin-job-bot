@@ -1215,23 +1215,35 @@ JSON.stringify((() => {
   const nodes = document.querySelectorAll(
     '.message-item.item-myself .message-image-content img.message-image'
   );
-  return {count: nodes.length};
+  return {count: nodes.length, total: document.querySelectorAll('.message-item').length};
 })())
 """
 
 
-async def _count_self_chat_images(timeout: float = 5.0) -> int | None:
+async def _read_self_chat_image_state(
+    timeout: float = 5.0,
+) -> tuple[int | None, int | None]:
     result = await _safe_evaluate(_SELF_CHAT_IMAGE_COUNT_JS, timeout=timeout)
     if "count" not in result:
         # _safe_evaluate 在 evaluate 超时/异常时返回空 dict；不能把这种情况
         # 当成“0 张图片”，否则轮询会误判为超时。
-        return None
+        return None, None
     if result.get("count") is None:
-        return None
+        return None, None
     try:
-        return int(result["count"])
+        count = int(result["count"])
     except (TypeError, ValueError):
-        return None
+        return None, None
+    try:
+        total = int(result["total"]) if result.get("total") is not None else None
+    except (TypeError, ValueError):
+        total = None
+    return count, total
+
+
+async def _count_self_chat_images(timeout: float = 5.0) -> int | None:
+    count, _total = await _read_self_chat_image_state(timeout=timeout)
+    return count
 
 
 async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
@@ -1248,10 +1260,16 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
     if _tab is None:
         raise RuntimeError("浏览器页面尚未打开，无法发送图片")
 
-    baseline = await _count_self_chat_images()
+    baseline, total_messages = await _read_self_chat_image_state()
     if baseline is None:
         raise RuntimeError(
             "无法读取当前聊天窗口的己方图片消息数，已中止发送图片（页面可能未加载完成）"
+        )
+    if baseline == 0 and total_messages:
+        log.warning(
+            "当前会话已有 %d 条消息但未发现己方图片消息；若历史中本应有图片，"
+            "请检查 BOSS 聊天 DOM 是否改版",
+            total_messages,
         )
     find_error: Exception | None = None
     try:
@@ -1274,13 +1292,14 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(f"触发图片上传失败：{type(e).__name__}: {e}") from e
 
-    deadline = asyncio.get_event_loop().time() + timeout
-    while asyncio.get_event_loop().time() < deadline:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
         await asyncio.sleep(0.5)
-        remaining = deadline - asyncio.get_event_loop().time()
+        remaining = deadline - loop.time()
         if remaining <= 0:
             break
-        current = await _count_self_chat_images(timeout=min(5.0, max(0.5, remaining)))
+        current = await _count_self_chat_images(timeout=min(5.0, remaining))
         if current is not None and current > baseline:
             log.info(
                 "已发送图片：%s（聊天区图片消息 %d -> %d）",
