@@ -18,7 +18,11 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$mount"
-[[ "$(uname -m)" == arm64 ]]
+machine="$(uname -m)"
+case "$machine" in
+    arm64|x86_64) ;;
+    *) echo "Unsupported macOS architecture: $machine" >&2; exit 1 ;;
+esac
 hdiutil verify "$dmg"
 hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
 attached=1
@@ -26,10 +30,11 @@ attached=1
 app="$temp/BOSS Zhipin Helper.app"
 ditto "$mount/BOSS Zhipin Helper.app" "$app"
 codesign --verify --deep --strict "$app"
-lipo "$app/Contents/MacOS/boss-zhipin" -verify_arch arm64
+lipo "$app/Contents/MacOS/boss-zhipin" -verify_arch "$machine"
 if [[ "$flavor" == full ]]; then
     test -s "$mount/Chromium-LICENSE.txt"
     test -x "$app/Contents/Helpers/Chromium.app/Contents/MacOS/Chromium"
+    lipo "$app/Contents/Helpers/Chromium.app/Contents/MacOS/Chromium" -verify_arch "$machine"
 else
     test ! -e "$app/Contents/Helpers/Chromium.app"
 fi
