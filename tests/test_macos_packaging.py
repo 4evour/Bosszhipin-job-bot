@@ -75,6 +75,16 @@ def test_scripts_verify_native_architecture_instead_of_hardcoding_arm64():
     )
 
 
+def test_chromium_resign_fallback_covers_bare_framework_helpers():
+    """Intel Chromium 快照里的裸 helper 未签名，必须在封 Framework 前逐个签署。"""
+    package = PACKAGE_SCRIPT.read_text(encoding="utf-8")
+    assert "-name '*.dylib'" in package
+    assert "-path '*/Helpers/*'" in package
+    assert "! -path '*/Helpers/*.app/*'" in package
+    assert "-type d -name '*.app'" in package
+    assert package.index("-path '*/Helpers/*'") < package.index('codesign --force --sign - "$framework"')
+
+
 def test_preview_workflow_builds_and_publishes_both_architectures():
     workflow = _load_workflow(PREVIEW_WORKFLOW)
     jobs = workflow["jobs"]

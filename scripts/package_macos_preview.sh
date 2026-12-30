@@ -58,9 +58,15 @@ if ! codesign --verify --deep --strict "$helper" 2>/dev/null; then
     framework="$helper/Contents/Frameworks/Chromium Framework.framework"
     version_dir="$(find "$framework/Versions" -mindepth 1 -maxdepth 1 -type d | sort | head -1)"
     test -n "$version_dir"
+    # Sign every binary before sealing the framework: all dylibs plus bare
+    # helpers directly under Helpers/. Helper .app bundles are signed below;
+    # their contents are sealed by the bundle signature. Intel snapshots ship
+    # unsigned bare helpers (e.g. web_app_shortcut_copier, app_mode_loader)
+    # that a name-only list misses, and deep verification then rejects them.
     while IFS= read -r -d '' binary; do
         codesign --force --sign - "$binary"
-    done < <(find "$version_dir" -type f \( -name '*.dylib' -o -name 'chrome_crashpad_handler' \) -print0)
+    done < <(find "$version_dir" -type f \
+        \( -name '*.dylib' -o \( -path '*/Helpers/*' ! -path '*/Helpers/*.app/*' \) \) -print0)
     while IFS= read -r -d '' component; do
         codesign --force --sign - "$component"
     done < <(find "$version_dir" -type d -name '*.app' -print0)
