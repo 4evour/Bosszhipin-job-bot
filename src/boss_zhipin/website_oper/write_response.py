@@ -68,6 +68,12 @@ def _fixed_greeting() -> str:
 
 SEND_IMAGE_MODES = ("off", "with_greeting", "image_only")
 _SUPPORTED_SEND_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif"}
+_SEND_IMAGE_SIGNATURES = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+)
 
 
 def _send_image_mode() -> str:
@@ -84,17 +90,28 @@ def _send_image_file() -> str | None:
 
 
 def _resolve_send_image(mode: str) -> str | None:
-    """校验并返回当前发送图片的绝对/可用路径；off 时返回 None。"""
+    """校验并返回当前发送图片的绝对路径；off 时返回 None。"""
     if mode == "off":
         return None
     raw = _send_image_file()
     if not raw:
         raise RuntimeError("已启用发送图片，但未配置图片文件（BOSS_SEND_IMAGE_FILE）")
-    path = Path(raw)
+    path = Path(raw).expanduser()
+    try:
+        path = path.resolve()
+    except OSError:
+        pass
     if not path.is_file():
         raise RuntimeError(f"找不到发送图片文件：{path}")
     if path.suffix.lower() not in _SUPPORTED_SEND_IMAGE_SUFFIXES:
         raise RuntimeError(f"发送图片格式不支持：{path.suffix or path.name}")
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(8)
+    except OSError as exc:
+        raise RuntimeError(f"读取发送图片失败：{path}（{exc}）") from exc
+    if not any(head.startswith(signature) for signature in _SEND_IMAGE_SIGNATURES):
+        raise RuntimeError(f"发送图片文件不是有效的 PNG/JPG/GIF：{path}")
     return str(path)
 
 
@@ -719,10 +736,11 @@ async def _ask_gui_review_decision(
         "job": _job_payload(job),
         "job_description": job_description,
         "details": details,
-        "greeting": greeting,
         "image_mode": image_mode,
         "image_file": image_file,
     }
+    if image_mode != "image_only":
+        payload["greeting"] = greeting
     _emit_progress("review_requested", **payload)
     decision = await review_control.request_review(payload)
     _emit_progress("review_cleared", index=index, decision=decision)
@@ -778,7 +796,10 @@ async def click_contact_and_send_response(
         if image_path is None:
             log.info("BOSS 已确认发送招呼语，并已留在岗位页")
             return
-        log.info("已点击“留在此页”；图片发送模式需要继续进入聊天页")
+        # 该确认路径表示 BOSS 已发送预设招呼语；后续只补发图片，避免把固定
+        # 招呼语再发一遍。
+        log.info("已点击“留在此页”；招呼语已由 BOSS 发送，后续只补发图片")
+        send_greeting = False
 
     # BOSS 2026-08 改版后需要先点击“继续沟通”才能进入聊天页。
     await finding_jobs.dismiss_greeting_dialog(timeout=5)
@@ -795,6 +816,73 @@ async def click_contact_and_send_response(
     if not send_greeting:
         kwargs["send_greeting"] = False
     await send_response_and_go_back(response, **kwargs)
+
+
+def _log_image_send_failure(
+    *,
+    sent_log_path: Path | None,
+    job: finding_jobs.JobPosting,
+    job_key: str,
+    send_mode: str,
+    details: dict,
+    image_fields: dict,
+    error: Exception,
+) -> None:
+    """图片模式下发送抛异常时，补写一条失败审计记录（不记为 sent）。"""
+    try:
+        _log_sent(
+            sent_log_path,
+            job=job,
+            job_key=job_key,
+            send_mode=send_mode,
+            status="failed",
+            details={
+                **details,
+                **image_fields,
+                "stage": "send",
+                "error": f"{type(error).__name__}: {error}",
+            },
+            dry_run=False,
+            sent=False,
+        )
+    except Exception:  # noqa: BLE001 - 记录失败日志不应覆盖原始发送异常
+        log.exception("记录图片发送失败状态时写日志失败")
+
+
+async def _send_via_contact_with_image_failure_log(
+    *,
+    response: str,
+    image_mode: str,
+    image_path: str | None,
+    greeting_required: bool,
+    sent_log_path: Path | None,
+    job: finding_jobs.JobPosting,
+    job_key: str,
+    send_mode: str,
+    details: dict,
+    image_fields: dict,
+) -> None:
+    try:
+        if image_mode == "off":
+            await click_contact_and_send_response(response)
+        else:
+            await click_contact_and_send_response(
+                response,
+                image_path=image_path,
+                send_greeting=greeting_required,
+            )
+    except Exception as exc:
+        if image_mode != "off":
+            _log_image_send_failure(
+                sent_log_path=sent_log_path,
+                job=job,
+                job_key=job_key,
+                send_mode=send_mode,
+                details=details,
+                image_fields=image_fields,
+                error=exc,
+            )
+        raise
 
 
 async def send_job_descriptions_to_chat(
@@ -840,8 +928,9 @@ async def send_job_descriptions_to_chat(
     )
     if send_mode == "unset":
         raise RuntimeError("必须选择运行模式：scan、review 或 auto")
-    image_mode = _send_image_mode()
-    image_path = _resolve_send_image(image_mode)
+    # 扫描模式不会发送任何消息，图片配置不参与校验与执行。
+    image_mode = "off" if scan_only else _send_image_mode()
+    image_path = _resolve_send_image(image_mode) if image_mode != "off" else None
     image_file = Path(image_path).name if image_path else ""
     image_fields = _send_image_fields(image_mode, image_path)
     greeting_required = image_mode != "image_only"
@@ -1388,14 +1477,18 @@ async def send_job_descriptions_to_chat(
                                 )
                             if greeting_required and image_mode == "with_greeting":
                                 log.info("发送固定招呼语后发送图片：%s", image_file)
-                            if image_mode == "off":
-                                await click_contact_and_send_response(response)
-                            else:
-                                await click_contact_and_send_response(
-                                    response,
-                                    image_path=image_path,
-                                    send_greeting=greeting_required,
-                                )
+                            await _send_via_contact_with_image_failure_log(
+                                response=response,
+                                image_mode=image_mode,
+                                image_path=image_path,
+                                greeting_required=greeting_required,
+                                sent_log_path=sent_log_path,
+                                job=job,
+                                job_key=dedupe_key,
+                                send_mode=send_mode,
+                                details=details,
+                                image_fields=image_fields,
+                            )
                             sent_count += 1
                             daily_sent_count += 1
                             if validation is not None:
@@ -1583,14 +1676,18 @@ async def send_job_descriptions_to_chat(
                                 )
                             if greeting_required and image_mode == "with_greeting":
                                 log.info("发送固定招呼语后发送图片：%s", image_file)
-                            if image_mode == "off":
-                                await click_contact_and_send_response(response)
-                            else:
-                                await click_contact_and_send_response(
-                                    response,
-                                    image_path=image_path,
-                                    send_greeting=greeting_required,
-                                )
+                            await _send_via_contact_with_image_failure_log(
+                                response=response,
+                                image_mode=image_mode,
+                                image_path=image_path,
+                                greeting_required=greeting_required,
+                                sent_log_path=sent_log_path,
+                                job=job,
+                                job_key=dedupe_key,
+                                send_mode=send_mode,
+                                details=details,
+                                image_fields=image_fields,
+                            )
                             if validation is not None:
                                 log_attempt(
                                     source="fixed-greeting",

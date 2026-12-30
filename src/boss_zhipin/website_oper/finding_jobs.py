@@ -1220,12 +1220,16 @@ JSON.stringify((() => {
 """
 
 
-async def _count_self_chat_images() -> int:
+async def _count_self_chat_images() -> int | None:
     result = await _safe_evaluate(_SELF_CHAT_IMAGE_COUNT_JS, timeout=5)
+    if "count" not in result:
+        # _safe_evaluate 在 evaluate 超时/异常时返回空 dict；不能把这种情况
+        # 当成“0 张图片”，否则轮询会误判为超时。
+        return None
     try:
         return int(result.get("count") or 0)
     except (TypeError, ValueError):
-        return 0
+        return None
 
 
 async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
@@ -1243,12 +1247,22 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
         raise RuntimeError("浏览器页面尚未打开，无法发送图片")
 
     baseline = await _count_self_chat_images()
+    if baseline is None:
+        raise RuntimeError(
+            "无法读取当前聊天窗口的己方图片消息数，已中止发送图片（页面可能未加载完成）"
+        )
+    find_error: Exception | None = None
     try:
         upload_input = await _tab.select(_CHAT_IMAGE_INPUT_SELECTOR, timeout=10)
     except Exception as e:  # noqa: BLE001 - 转成可读的发送错误
         log.warning("查找聊天图片上传入口失败：%s", e)
+        find_error = e
         upload_input = None
     if upload_input is None:
+        if find_error is not None:
+            raise RuntimeError(
+                f"查找 BOSS 聊天图片上传入口失败：{find_error}"
+            ) from find_error
         raise RuntimeError(
             "未找到 BOSS 聊天图片上传入口（.btn-sendimg input[type=file]）"
         )
@@ -1262,7 +1276,7 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
     while asyncio.get_event_loop().time() < deadline:
         await asyncio.sleep(0.5)
         current = await _count_self_chat_images()
-        if current > baseline:
+        if current is not None and current > baseline:
             log.info(
                 "已发送图片：%s（聊天区图片消息 %d -> %d）",
                 path.name,

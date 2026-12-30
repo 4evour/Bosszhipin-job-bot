@@ -290,6 +290,41 @@ class TestApplyProfileToEnv:
         assert exc.value.code == 1
         assert expected in capsys.readouterr().out
 
+    def test_scan_profile_ignores_image_requirements(self, monkeypatch, tmp_path):
+        main.apply_profile_to_env(
+            {
+                "send": {
+                    "mode": "scan",
+                    "image_mode": "with_greeting",
+                    "image_file": "missing.png",
+                }
+            },
+            base_dir=tmp_path,
+        )
+
+        assert os.environ["BOSS_SEND_IMAGE_MODE"] == "off"
+        assert "BOSS_SEND_IMAGE_FILE" not in os.environ
+
+    def test_image_path_falls_back_to_cwd(self, monkeypatch, tmp_path):
+        cwd = tmp_path / "cwd"
+        cwd.mkdir()
+        image = cwd / "resume.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+        monkeypatch.chdir(cwd)
+
+        main.apply_profile_to_env(
+            {
+                "send": {
+                    "mode": "auto",
+                    "image_mode": "with_greeting",
+                    "image_file": "resume.png",
+                }
+            },
+            base_dir=tmp_path / "somewhere-else",
+        )
+
+        assert os.environ["BOSS_SEND_IMAGE_FILE"] == str(image.resolve())
+
 
 class TestCliMainProfile:
     def test_cli_main_loads_profile_before_running(self, monkeypatch, tmp_path):

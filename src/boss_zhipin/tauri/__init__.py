@@ -305,7 +305,11 @@ class _SendImagePathBody(_CamelModel):
 
 @commands.command()
 async def save_send_image(body: _SaveSendImageBody) -> dict:
-    """保存用户为当前 profile 上传的固定发送图片。"""
+    """保存用户为当前 profile 上传的固定发送图片。
+
+    文件名清洗、格式/大小校验与目录约束统一由 ``profile_io.save_send_image``
+    负责；这里只做 IPC 透传。
+    """
     from boss_zhipin.gui.profile_io import save_send_image as _save_send_image
 
     return _save_send_image(body.profile, body.filename, body.data_base64)
@@ -313,7 +317,11 @@ async def save_send_image(body: _SaveSendImageBody) -> dict:
 
 @commands.command()
 async def get_send_image(body: _SendImagePathBody) -> dict:
-    """读取已保存的发送图片，返回 metadata 与 GUI 预览 data URL。"""
+    """读取已保存的发送图片，返回 metadata 与 GUI 预览 data URL。
+
+    路径必须位于 ``send_images`` 目录内，校验由 ``profile_io.get_send_image``
+    负责；这里只做 IPC 透传。
+    """
     from boss_zhipin.gui.profile_io import get_send_image as _get_send_image
 
     return _get_send_image(body.path)

@@ -104,7 +104,9 @@ export function buildProfileData(values: ProfileFormValues): BuiltProfileData {
     stop_on_captcha: values.stopOnCaptcha,
   };
   if (values.imageEnabled) {
-    send.image_mode = values.imageSendMode === "image_only" ? "image_only" : "with_greeting";
+    const imageSendMode: ImageSendMode =
+      values.imageSendMode === "image_only" ? "image_only" : "with_greeting";
+    send.image_mode = imageSendMode;
   }
   const imageFile = (values.imageFile ?? "").trim().replace(/\\/g, "/");
   if (imageFile) send.image_file = imageFile;

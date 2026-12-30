@@ -32,6 +32,7 @@ const DEFAULT_RULE: RuleForm = {
 const CITY_OPTIONS = ["北京", "上海", "广州", "深圳", "杭州", "成都", "武汉", "南京"];
 const EDUCATION_OPTIONS = ["不限", "大专", "本科", "硕士"];
 const BOSS_ACTIVE_OPTIONS = ["刚刚活跃", "今日活跃", "3日内活跃", "本周活跃"];
+// 与后端 profile_io.MAX_SEND_IMAGE_BYTES 及 sendImage.formats 文案保持一致。
 const MAX_SEND_IMAGE_BYTES = 10 * 1024 * 1024;
 
 type ImagePreview = {
@@ -127,6 +128,7 @@ export default function Dashboard() {
 
   const logRef = useRef<HTMLPreElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const imageLoadTokenRef = useRef(0);
   const imageOnly = imageEnabled && imageSendMode === "image_only";
   const greetingSkipped = imageOnly && mode !== "scan";
 
@@ -213,15 +215,19 @@ export default function Dashboard() {
   }
 
   async function hydrateImage(profileData: Record<string, unknown>) {
+    const token = imageLoadTokenRef.current + 1;
+    imageLoadTokenRef.current = token;
     const send = asRecord(profileData.send);
     const path = asString(send.image_file, "").trim();
     if (!path) {
       setImagePreview(null);
+      setImageError(null);
       return;
     }
     try {
       const image = await ipc.getSendImage(path);
       const dimensions = await loadImageDimensions(image.data_url);
+      if (imageLoadTokenRef.current !== token) return;
       setImagePreview({
         path: image.path,
         name: image.name,
@@ -233,6 +239,7 @@ export default function Dashboard() {
       });
       setImageError(null);
     } catch (err) {
+      if (imageLoadTokenRef.current !== token) return;
       setImagePreview(null);
       setImageError(t("sendImage.error.loadFailed", { error: String(err) }));
     }
@@ -263,6 +270,8 @@ export default function Dashboard() {
     setImageEnabled(imageMode !== "off");
     setImageSendMode(imageMode === "image_only" ? "image_only" : "with_greeting");
     setImageFile(asString(send.image_file, ""));
+    // 允许保留已上传图片但关闭发送（image_mode=off）；重新勾选后无需重传。
+    imageLoadTokenRef.current += 1;
     setImagePreview(null);
     setImageError(null);
     setRule({
@@ -302,17 +311,17 @@ export default function Dashboard() {
   }
 
   async function saveConfig() {
+    if (imageBusy) {
+      setMessage(t("sendImage.uploading"));
+      return;
+    }
+    if (imageEnabled && !imageFile) {
+      setMessage(imageError || t("validation.imageMissing"));
+      return;
+    }
     setBusy(true);
     setMessage(null);
     try {
-      if (imageBusy) {
-        setMessage(t("sendImage.uploading"));
-        return;
-      }
-      if (imageEnabled && !imagePreview) {
-        setMessage(t("validation.imageMissing"));
-        return;
-      }
       if (!imageOnly) {
         await ipc.saveGreeting(greeting.trim(), greetingPath.trim() || "./greetings/default.txt");
       }
@@ -333,7 +342,9 @@ export default function Dashboard() {
     if (!profileName.trim()) return t("validation.profileName");
     if ((mode === "review" || mode === "auto") && !imageOnly && !greeting.trim()) return t("validation.greeting");
     if (mode === "auto" && !rule.anyKeywords.trim()) return t("validation.anyKeywords");
-    if (imageEnabled && !imagePreview) return t("validation.imageMissing");
+    if (mode !== "scan" && imageEnabled && !imagePreview) {
+      return imageError || t("validation.imageMissing");
+    }
     return null;
   }
 
@@ -457,11 +468,20 @@ export default function Dashboard() {
     }
     setImageBusy(true);
     setImageError(null);
+    let dataUrl = "";
     try {
-      const dataUrl = await readFileAsDataUrl(file);
-      const base64 = dataUrl.split(",", 2)[1] || "";
+      dataUrl = await readFileAsDataUrl(file);
+    } catch {
+      setImageBusy(false);
+      setImageError(t("sendImage.error.read"));
+      return;
+    }
+    try {
+      const base64 = dataUrl.match(/^data:image\/[a-z0-9.+-]+;base64,(.+)$/i)?.[1];
+      if (!base64) throw new Error("图片数据格式无效");
       const saved = await ipc.saveSendImage(profile, file.name, base64);
       const dimensions = await loadImageDimensions(dataUrl);
+      imageLoadTokenRef.current += 1;
       setImageFile(saved.path);
       setImagePreview({
         path: saved.path,
@@ -481,6 +501,8 @@ export default function Dashboard() {
 
   function removeImage() {
     if (running || imageBusy) return;
+    imageLoadTokenRef.current += 1;
+    // 这里只解除当前 profile 对图片的引用；旧文件会在下次上传时被清理。
     setImageFile("");
     setImagePreview(null);
     setImageError(null);
@@ -507,13 +529,10 @@ export default function Dashboard() {
     }
   }
 
-  const imageStatusMessage =
-    imageError ||
-    (imageBusy
-      ? t("sendImage.uploading")
-      : imageEnabled && !imagePreview
-        ? t("sendImage.error.missing")
-        : "");
+  let imageStatusMessage = "";
+  if (imageError) imageStatusMessage = imageError;
+  else if (imageBusy) imageStatusMessage = t("sendImage.uploading");
+  else if (imageEnabled && !imageFile) imageStatusMessage = t("sendImage.error.missing");
 
   return (
     <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
@@ -725,7 +744,10 @@ export default function Dashboard() {
                 e.preventDefault();
                 if (!running && !imageBusy) setImageDragging(true);
               }}
-              onDragLeave={() => setImageDragging(false)}
+              onDragLeave={(e) => {
+                const next = e.relatedTarget as Node | null;
+                if (!next || !e.currentTarget.contains(next)) setImageDragging(false);
+              }}
               onDrop={handleImageDrop}
             >
               {imagePreview ? (
@@ -1062,6 +1084,7 @@ function ReviewCard({
   const imageMode = asString(pending.image_mode, "off");
   const imageFile = asString(pending.image_file, "");
   const sendsImage = imageMode === "with_greeting" || imageMode === "image_only";
+  // 审核事件与图片预览都以文件名为准（后端 payload 取 Path.name）。
   const preview = sendsImage && imagePreview && imagePreview.name === imageFile ? imagePreview : null;
   return (
     <div className="space-y-3">

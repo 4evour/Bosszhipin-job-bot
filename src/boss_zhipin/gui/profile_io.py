@@ -138,12 +138,22 @@ def save_send_image(
 
     profile_dir = Path(images_dir) / profile.strip()
     profile_dir.mkdir(parents=True, exist_ok=True)
-    for existing in profile_dir.iterdir():
-        if existing.is_file():
-            existing.unlink()
-
     target = profile_dir / safe_name
-    target.write_bytes(raw)
+    tmp_target = profile_dir / f".{safe_name}.tmp"
+    tmp_target.write_bytes(raw)
+    try:
+        # 先落临时文件并原子替换同名目标；写失败不会先删掉旧图。
+        tmp_target.replace(target)
+    except Exception:
+        tmp_target.unlink(missing_ok=True)
+        raise
+    for existing in profile_dir.iterdir():
+        if existing.is_file() and existing.name != target.name:
+            try:
+                existing.unlink()
+            except OSError:
+                # 新图已经写入成功；旧文件清理失败不影响本次保存。
+                pass
     return {
         "path": target.as_posix(),
         "name": safe_name,

@@ -214,6 +214,50 @@ def test_send_chat_image_rejects_missing_file_and_wraps_trigger_errors(
     asyncio.run(scenario())
 
 
+def test_send_chat_image_baseline_failure_aborts_before_upload(monkeypatch, tmp_path):
+    async def scenario():
+        image = tmp_path / "resume.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+        file_input = _FakeFileInput()
+        tab = _ImageUploadTab(file_input)
+
+        async def evaluate(js: str, timeout: float = 5):
+            return {}
+
+        monkeypatch.setattr(finding_jobs, "_tab", tab)
+        monkeypatch.setattr(finding_jobs, "_safe_evaluate", evaluate)
+
+        with pytest.raises(RuntimeError, match="无法读取当前聊天窗口"):
+            await finding_jobs.send_chat_image(str(image), timeout=1)
+
+        assert file_input.sent == []
+        assert tab.selectors == []
+
+    asyncio.run(scenario())
+
+
+def test_send_chat_image_ignores_transient_count_failure(monkeypatch, tmp_path):
+    async def scenario():
+        image = tmp_path / "resume.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+        file_input = _FakeFileInput()
+        tab = _ImageUploadTab(file_input)
+        responses = iter([{"count": 1}, {}, {"count": 2}])
+
+        async def evaluate(js: str, timeout: float = 5):
+            return next(responses, {"count": 2})
+
+        monkeypatch.setattr(finding_jobs, "_tab", tab)
+        monkeypatch.setattr(finding_jobs, "_safe_evaluate", evaluate)
+        monkeypatch.setattr(finding_jobs.asyncio, "sleep", _fast_sleep)
+
+        await finding_jobs.send_chat_image(str(image), timeout=1)
+
+        assert file_input.sent == [(str(image.resolve()),)]
+
+    asyncio.run(scenario())
+
+
 def test_strips_leading_ui_noise():
     raw = "举报\n微信扫码分享\n职位描述\n\n1、参与 AI 功能模块设计\n岗位要求：本科"
     out = _strip_jd_noise(raw)

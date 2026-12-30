@@ -74,32 +74,29 @@ export function formatEventForDisplay(
     case "letter_sent": {
       const imageMode = text(payload.image_mode);
       const imageFile = text(payload.image_file);
-      if (status === "sent" && imageMode === "image_only") {
+      const suffix = index ? ` #${index}` : "";
+      const hasImage =
+        imageMode === "image_only" || imageMode === "with_greeting";
+      if (status === "sent" && hasImage) {
+        const imageOnly = imageMode === "image_only";
         return view(
           time,
-          `已发送图片${index ? ` #${index}` : ""}`,
-          `仅图片：${imageFile || "-"}`,
+          `${imageOnly ? "已发送图片" : "已发送招呼语与图片"}${suffix}`,
+          imageOnly
+            ? `仅图片：${imageFile || "-"}`
+            : matchExplanation || "招呼语和图片发送完成",
           payload,
           "success",
         );
       }
-      if (status === "sent" && imageMode === "with_greeting") {
-        return view(
-          time,
-          `已发送招呼语与图片${index ? ` #${index}` : ""}`,
-          matchExplanation || "招呼语和图片发送完成",
-          payload,
-          "success",
-        );
-      }
-      if (status === "dry_run" && imageMode) {
+      if (status === "dry_run" && hasImage) {
         const summary =
           imageMode === "image_only"
             ? `仅图片：${imageFile || "-"}`
             : `招呼语 + 图片：${imageFile || "-"}`;
         return view(
           time,
-          `${statusTitle(status)}${index ? ` #${index}` : ""}`,
+          `${statusTitle(status)}${suffix}`,
           summary,
           payload,
           "success",
@@ -107,7 +104,7 @@ export function formatEventForDisplay(
       }
       return view(
         time,
-        `${statusTitle(status)}${index ? ` #${index}` : ""}`,
+        `${statusTitle(status)}${suffix}`,
         matchExplanation || status || "招呼语处理完成",
         payload,
         status === "sent" || status === "dry_run" ? "success" : "warning",

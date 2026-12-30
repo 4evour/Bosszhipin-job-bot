@@ -125,6 +125,25 @@ def test_save_send_image_replaces_previous_file_for_same_profile(tmp_path, monke
     assert second["format"] == "JPG"
 
 
+def test_save_send_image_failure_keeps_previous_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    first = save_send_image("gui-default", "first.png", _b64(PNG_BYTES))
+    target = tmp_path / first["path"]
+
+    def fail_replace(self, destination):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(profile_io.Path, "replace", fail_replace)
+
+    with pytest.raises(OSError, match="disk full"):
+        save_send_image("gui-default", "second.jpg", _b64(JPEG_BYTES))
+
+    assert target.exists()
+    assert target.read_bytes() == PNG_BYTES
+    leftovers = list((tmp_path / "send_images" / "gui-default").glob(".*.tmp"))
+    assert leftovers == []
+
+
 def test_save_send_image_uses_magic_bytes_and_sanitizes_filename(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 

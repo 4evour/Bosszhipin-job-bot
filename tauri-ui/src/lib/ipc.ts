@@ -106,7 +106,10 @@ export const ipc = {
     pyInvoke<{ status: string; path: string }>("save_greeting", { text, path: path ?? "" }),
   saveSendImage: (profile: string, filename: string, dataBase64: string) =>
     pyInvoke<SendImageInfo>("save_send_image", { profile, filename, dataBase64 }),
-  getSendImage: (path: string) => pyInvoke<SendImagePreview>("get_send_image", { path }),
+  getSendImage: (path: string) => {
+    if (!path.trim()) return Promise.reject(new Error("图片路径不能为空"));
+    return pyInvoke<SendImagePreview>("get_send_image", { path });
+  },
   submitReviewDecision: (decision: "send" | "skip" | "quit") =>
     pyInvoke<{ status: string; decision: string }>("submit_review_decision", { decision }),
   getRunState: () => pyInvoke<RunState>("get_run_state", {}),
