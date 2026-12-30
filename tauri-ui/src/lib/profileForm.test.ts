@@ -152,6 +152,70 @@ describe("buildProfileData", () => {
     expect(data.filters.title.required.scope).toBe("title_description");
     expect(data.filters.title.any.scope).toBe("title_description");
   });
+
+  it("writes image mode and file when image sending is enabled", () => {
+    const data = buildProfileData({
+      label: "AI应用实习",
+      startUrl: "",
+      rule: {
+        requiredKeywords: "",
+        anyKeywords: "AI",
+        excludeKeywords: "",
+        scope: "title",
+        match: "contains",
+        caseSensitive: false,
+      },
+      cityValues: "",
+      educationValues: "",
+      bossActiveValues: "",
+      filterPolicy: "warning",
+      mode: "auto",
+      greetingPath: "",
+      imageEnabled: true,
+      imageSendMode: "image_only",
+      imageFile: " ./send_images/gui-default/resume.png ",
+      delayMin: "10",
+      delayMax: "60",
+      maxSent: "50",
+      dailyLimit: "80",
+      stopOnCaptcha: true,
+    });
+
+    expect(data.send.image_mode).toBe("image_only");
+    expect(data.send.image_file).toBe("./send_images/gui-default/resume.png");
+  });
+
+  it("keeps the image file reference when image sending is disabled", () => {
+    const data = buildProfileData({
+      label: "AI应用实习",
+      startUrl: "",
+      rule: {
+        requiredKeywords: "",
+        anyKeywords: "AI",
+        excludeKeywords: "",
+        scope: "title",
+        match: "contains",
+        caseSensitive: false,
+      },
+      cityValues: "",
+      educationValues: "",
+      bossActiveValues: "",
+      filterPolicy: "warning",
+      mode: "auto",
+      greetingPath: "",
+      imageEnabled: false,
+      imageSendMode: "with_greeting",
+      imageFile: "send_images/gui-default/resume.png",
+      delayMin: "10",
+      delayMax: "60",
+      maxSent: "50",
+      dailyLimit: "80",
+      stopOnCaptcha: true,
+    });
+
+    expect(data.send.image_mode).toBeUndefined();
+    expect(data.send.image_file).toBe("send_images/gui-default/resume.png");
+  });
 });
 
 describe("toggleCsvValue", () => {

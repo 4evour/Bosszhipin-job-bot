@@ -26,4 +26,14 @@ describe("optionLabel", () => {
     expect(translate("zh", "status.runningIndex", { index: 3 })).toBe("运行中，第 3 个岗位");
     expect(translate("en", "status.runningIndex", { index: 3 })).toBe("Running, job #3");
   });
+
+  it("provides image sending labels in both languages", () => {
+    expect(translate("zh", "panel.sendImage")).toBe("发送图片");
+    expect(translate("en", "panel.sendImage")).toBe("Send Image");
+    expect(translate("zh", "validation.imageMissing")).toBe("已启用发送图片，请先上传图片");
+    expect(translate("en", "sendImage.review.imageOnlyLabel")).toBe("Image only (no greeting)");
+    expect(translate("zh", "sendImage.review.previewUnavailable", { name: "a.png" })).toBe(
+      "图片预览不可用：a.png",
+    );
+  });
 });

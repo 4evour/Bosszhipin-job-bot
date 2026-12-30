@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
-import { ipc, type BrowserChoice, type LoadedProfile, type ProfileSummary, type ProgressEvent, type RunConfig } from "../lib/ipc";
+import { ipc, type BrowserChoice, type LoadedProfile, type ProfileSummary, type ProgressEvent, type RunConfig, type SendImageInfo } from "../lib/ipc";
 import { LANGS, optionLabel, type Lang } from "../lib/i18n";
 import {
   buildProfileData,
   toggleCsvValue,
   type FilterPolicy,
+  type ImageSendMode,
   type MatchMode,
   type Mode,
   type RuleForm,
@@ -31,6 +32,47 @@ const DEFAULT_RULE: RuleForm = {
 const CITY_OPTIONS = ["北京", "上海", "广州", "深圳", "杭州", "成都", "武汉", "南京"];
 const EDUCATION_OPTIONS = ["不限", "大专", "本科", "硕士"];
 const BOSS_ACTIVE_OPTIONS = ["刚刚活跃", "今日活跃", "3日内活跃", "本周活跃"];
+// 与后端 profile_io.MAX_SEND_IMAGE_BYTES 及 sendImage.formats 文案保持一致。
+const MAX_SEND_IMAGE_BYTES = 10 * 1024 * 1024;
+
+type ImagePreview = {
+  path: string;
+  name: string;
+  size: number;
+  format: string;
+  dataUrl: string;
+  width: number;
+  height: number;
+};
+
+function formatBytes(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes < 0) return "-";
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function imageMeta(image: { format: string; width: number; height: number; size: number }) {
+  const dimensions = image.width && image.height ? `${image.width} × ${image.height} · ` : "";
+  return `${image.format} · ${dimensions}${formatBytes(image.size)}`;
+}
+
+function readFileAsDataUrl(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("无法读取图片文件"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageDimensions(dataUrl: string) {
+  return new Promise<{ width: number; height: number }>((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+    image.onerror = () => resolve({ width: 0, height: 0 });
+    image.src = dataUrl;
+  });
+}
 
 export default function Dashboard() {
   const t = useT();
@@ -77,8 +119,22 @@ export default function Dashboard() {
   const [stopOnCaptcha, setStopOnCaptcha] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [imageEnabled, setImageEnabled] = useState(false);
+  const [imageSendMode, setImageSendMode] = useState<ImageSendMode>("with_greeting");
+  const [imageFile, setImageFile] = useState("");
+  const [imagePreview, setImagePreview] = useState<ImagePreview | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [imageDragging, setImageDragging] = useState(false);
 
   const logRef = useRef<HTMLPreElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const imageLoadTokenRef = useRef(0);
+  const imageUploadTokenRef = useRef(0);
+  const imageOnly = imageEnabled && imageSendMode === "image_only";
+  const greetingSkipped = imageOnly && mode !== "scan";
+  const imageTargetProfile = profileName.trim() || DEFAULT_PROFILE_NAME;
+  const imageModesDisabled = !imageEnabled || running || imageBusy;
 
   useEffect(() => {
     refreshProfiles(profileName);
@@ -161,6 +217,47 @@ export default function Dashboard() {
     }
   }
 
+  function resetImagePreview() {
+    imageLoadTokenRef.current += 1;
+    // profile 回填或移除图片会让正在进行的旧上传失去当前代次；同时显式
+    // 释放其 busy 所有权，旧请求稍后结束也不能清掉新上传的忙碌态。
+    imageUploadTokenRef.current += 1;
+    setImageBusy(false);
+    setImagePreview(null);
+    setImageError(null);
+  }
+
+  async function hydrateImage(profileData: Record<string, unknown>) {
+    const token = imageLoadTokenRef.current + 1;
+    imageLoadTokenRef.current = token;
+    const send = asRecord(profileData.send);
+    const path = asString(send.image_file, "").trim();
+    if (!path) {
+      setImagePreview(null);
+      setImageError(null);
+      return;
+    }
+    try {
+      const image = await ipc.getSendImage(path);
+      const dimensions = await loadImageDimensions(image.data_url);
+      if (imageLoadTokenRef.current !== token) return;
+      setImagePreview({
+        path: image.path,
+        name: image.name,
+        size: image.size,
+        format: image.format,
+        dataUrl: image.data_url,
+        width: dimensions.width,
+        height: dimensions.height,
+      });
+      setImageError(null);
+    } catch (err) {
+      if (imageLoadTokenRef.current !== token) return;
+      setImagePreview(null);
+      setImageError(t("sendImage.error.loadFailed", { error: String(err) }));
+    }
+  }
+
   function hydrateFromProfile(profile: LoadedProfile) {
     const data = profile.data;
     const search = asRecord(data.search);
@@ -180,6 +277,17 @@ export default function Dashboard() {
     setMaxSent(asString(send.max_sent, maxSent));
     setDailyLimit(asString(send.daily_sent_limit, dailyLimit));
     setStopOnCaptcha(asBool(send.stop_on_captcha, stopOnCaptcha));
+    const rawImageMode = asString(send.image_mode, "off");
+    const imageMode =
+      rawImageMode === "with_greeting" || rawImageMode === "image_only" ? rawImageMode : "off";
+    setImageEnabled(imageMode !== "off");
+    setImageSendMode(imageMode === "image_only" ? "image_only" : "with_greeting");
+    setImageFile(asString(send.image_file, ""));
+    // 允许保留已上传图片但关闭发送（image_mode=off）；重新勾选后无需重传。
+    resetImagePreview();
+    // 预览加载属于 profile 回填的一部分：任何调用方都不会只拿到 imageFile
+    // 却遗漏 trigger，避免预览永久为空而阻断启动。
+    void hydrateImage(data);
     setRule({
       requiredKeywords: joinKeywords(required.keywords, rule.requiredKeywords),
       anyKeywords: joinKeywords(any.keywords, rule.anyKeywords),
@@ -205,6 +313,9 @@ export default function Dashboard() {
       filterPolicy,
       mode,
       greetingPath,
+      imageEnabled,
+      imageSendMode,
+      imageFile,
       delayMin,
       delayMax,
       maxSent,
@@ -214,10 +325,20 @@ export default function Dashboard() {
   }
 
   async function saveConfig() {
+    if (imageBusy) {
+      setMessage(t("sendImage.uploading"));
+      return;
+    }
+    if (mode !== "scan" && imageEnabled && !imageFile) {
+      setMessage(imageError || t("validation.imageMissing"));
+      return;
+    }
     setBusy(true);
     setMessage(null);
     try {
-      await ipc.saveGreeting(greeting.trim(), greetingPath.trim() || "./greetings/default.txt");
+      if (!imageOnly) {
+        await ipc.saveGreeting(greeting.trim(), greetingPath.trim() || "./greetings/default.txt");
+      }
       const savedName = profileName.trim() || DEFAULT_PROFILE_NAME;
       await ipc.saveProfile(savedName, currentProfileData());
       await refreshProfiles(savedName);
@@ -230,10 +351,16 @@ export default function Dashboard() {
   }
 
   function validateBeforeRun(): string | null {
+    if (imageBusy) return t("sendImage.uploading");
     if (mode !== "scan" && !usrName.trim()) return t("validation.userName");
     if (!profileName.trim()) return t("validation.profileName");
-    if ((mode === "review" || mode === "auto") && !greeting.trim()) return t("validation.greeting");
+    if ((mode === "review" || mode === "auto") && !imageOnly && !greeting.trim()) return t("validation.greeting");
     if (mode === "auto" && !rule.anyKeywords.trim()) return t("validation.anyKeywords");
+    if (mode !== "scan" && imageEnabled) {
+      if (!imageFile) return imageError || t("validation.imageMissing");
+      // 磁盘上的图片可能已被删除或替换；预览未就绪时不允许带着失效路径启动。
+      if (!imagePreview) return imageError || t("sendImage.previewLoading");
+    }
     return null;
   }
 
@@ -251,7 +378,7 @@ export default function Dashboard() {
         setMessage(t("message.openBrowserFirst"));
         return;
       }
-      if (mode !== "scan") {
+      if (mode !== "scan" && !imageOnly) {
         await ipc.saveGreeting(greeting.trim(), greetingPath.trim() || "./greetings/default.txt");
       }
       await ipc.saveProfile(profileName.trim(), currentProfileData());
@@ -330,6 +457,102 @@ export default function Dashboard() {
     }
   }
 
+  function openImagePicker() {
+    if (running || imageBusy) return;
+    const input = imageInputRef.current;
+    if (!input) return;
+    input.value = "";
+    input.click();
+  }
+
+  async function handleImageFile(file: File | undefined) {
+    if (!file || running || imageBusy) return;
+    const extensionOk = /\.(png|jpe?g|gif)$/i.test(file.name);
+    const typeOk = ["image/png", "image/jpeg", "image/gif"].includes(file.type);
+    if (!extensionOk && !typeOk) {
+      setImageError(t("sendImage.error.format"));
+      return;
+    }
+    if (file.size > MAX_SEND_IMAGE_BYTES) {
+      setImageError(t("sendImage.error.size"));
+      return;
+    }
+    // 与 saveConfig 的 savedName 保持同一规则，避免图片写到另一个 profile 目录。
+    const profile = imageTargetProfile;
+    const token = imageLoadTokenRef.current + 1;
+    imageLoadTokenRef.current = token;
+    const uploadToken = imageUploadTokenRef.current + 1;
+    imageUploadTokenRef.current = uploadToken;
+    setImageBusy(true);
+    setImageError(null);
+    try {
+      let dataUrl = "";
+      let base64 = "";
+      try {
+        dataUrl = await readFileAsDataUrl(file);
+        const marker = "base64,";
+        const markerIndex = dataUrl.indexOf(marker);
+        base64 = markerIndex >= 0 ? dataUrl.slice(markerIndex + marker.length) : "";
+        if (!dataUrl.startsWith("data:image/") || !base64) {
+          throw new Error("图片数据格式无效");
+        }
+      } catch {
+        if (imageLoadTokenRef.current === token) {
+          setImageError(t("sendImage.error.read"));
+        }
+        return;
+      }
+      if (imageLoadTokenRef.current !== token) return;
+      let saved: SendImageInfo;
+      try {
+        saved = await ipc.saveSendImage(profile, file.name, base64);
+      } catch (err) {
+        if (imageLoadTokenRef.current === token) {
+          setImageError(t("sendImage.error.saveFailed", { error: String(err) }));
+        }
+        return;
+      }
+      // 上传期间切换了 profile 时，不把旧 profile 的结果写回当前表单。
+      if (imageLoadTokenRef.current !== token) return;
+      // 文件已落盘后立即同步 imageFile；预览生成失败不能把保存结果判为失败。
+      setImageFile(saved.path);
+      setImageError(null);
+      let dimensions = { width: 0, height: 0 };
+      try {
+        dimensions = await loadImageDimensions(dataUrl);
+      } catch {
+        dimensions = { width: 0, height: 0 };
+      }
+      if (imageLoadTokenRef.current !== token) return;
+      setImagePreview({
+        path: saved.path,
+        name: saved.name,
+        size: saved.size,
+        format: saved.format,
+        dataUrl,
+        width: dimensions.width,
+        height: dimensions.height,
+      });
+    } finally {
+      // busy 按上传代次释放：旧上传结束不能清掉新上传（或切换 profile 后
+      // 新发起上传）的忙碌态。
+      if (imageUploadTokenRef.current === uploadToken) setImageBusy(false);
+    }
+  }
+
+  function removeImage() {
+    if (running || imageBusy) return;
+    resetImagePreview();
+    // 这里只解除当前 profile 对图片的引用；旧文件会在下次上传时被清理。
+    setImageFile("");
+  }
+
+  function handleImageDrop(event: React.DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setImageDragging(false);
+    void handleImageFile(event.dataTransfer.files?.[0]);
+  }
+
   async function submitReviewDecision(decision: "send" | "skip" | "quit") {
     setBusy(true);
     setMessage(null);
@@ -344,6 +567,11 @@ export default function Dashboard() {
       setBusy(false);
     }
   }
+
+  let imageStatusMessage = "";
+  if (imageBusy) imageStatusMessage = t("sendImage.uploading");
+  else if (imageError) imageStatusMessage = imageError;
+  else if (imageEnabled && !imageFile) imageStatusMessage = t("sendImage.needUploadHint");
 
   return (
     <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
@@ -526,14 +754,183 @@ export default function Dashboard() {
 
           <Panel title={t("panel.greeting")}>
             <Field label={t("field.greetingFile")}>
-              <input className="field-input" value={greetingPath} onChange={(e) => setGreetingPath(e.target.value)} placeholder="./greetings/default.txt" />
+              <input
+                className="field-input"
+                value={greetingPath}
+                onChange={(e) => setGreetingPath(e.target.value)}
+                placeholder="./greetings/default.txt"
+                disabled={greetingSkipped}
+              />
             </Field>
             <textarea
-              className="field-textarea mt-4 min-h-40"
+              className={`field-textarea mt-4 min-h-40${greetingSkipped ? " send-image-muted-input" : ""}`}
               value={greeting}
               onChange={(e) => setGreeting(e.target.value)}
               placeholder={t("placeholder.greeting")}
+              disabled={greetingSkipped}
             />
+            {greetingSkipped && <p className="send-image-note">{t("sendImage.greetingSkipNote")}</p>}
+          </Panel>
+
+          <Panel title={t("panel.sendImage")}>
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                void handleImageFile(file);
+              }}
+            />
+            <div
+              className={imageDragging ? "send-image-drop is-dragging" : "send-image-drop"}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (
+                  !running &&
+                  !imageBusy &&
+                  Array.from(e.dataTransfer.types).includes("Files")
+                ) {
+                  setImageDragging(true);
+                }
+              }}
+              onDragLeave={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const outside =
+                  e.clientX <= rect.left ||
+                  e.clientX >= rect.right ||
+                  e.clientY <= rect.top ||
+                  e.clientY >= rect.bottom;
+                if (outside) setImageDragging(false);
+              }}
+              onDrop={handleImageDrop}
+            >
+              {imagePreview ? (
+                <div className="send-image-card">
+                  <button
+                    type="button"
+                    className="send-image-thumb-btn"
+                    onClick={openImagePicker}
+                    disabled={running || imageBusy}
+                    aria-label={t("sendImage.replace")}
+                  >
+                    <img src={imagePreview.dataUrl} alt={imagePreview.name} />
+                    <span className="send-image-tag">{t("sendImage.uploadedTag")}</span>
+                  </button>
+                  <div className="send-image-meta">
+                    <div className="send-image-name">{imagePreview.name}</div>
+                    <div className="send-image-spec">{imageMeta(imagePreview)}</div>
+                    <div className="send-image-actions">
+                      <button
+                        type="button"
+                        className="send-image-mini-btn"
+                        onClick={openImagePicker}
+                        disabled={running || imageBusy}
+                      >
+                        {t("sendImage.replace")}
+                      </button>
+                      <button
+                        type="button"
+                        className="send-image-mini-btn danger"
+                        onClick={removeImage}
+                        disabled={running || imageBusy}
+                      >
+                        {t("sendImage.remove")}
+                      </button>
+                    </div>
+                    <p className="send-image-hint">{t("sendImage.keepHint")}</p>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="send-image-upload"
+                  onClick={openImagePicker}
+                  disabled={running || imageBusy}
+                >
+                  <span className="send-image-upload-glyph" aria-hidden="true">↑</span>
+                  <span>
+                    <span className="send-image-upload-title">{t("sendImage.uploadTitle")}</span>
+                    <span className="send-image-upload-help">{t("sendImage.uploadHelp")}</span>
+                    <span className="send-image-upload-spec">{t("sendImage.formats")}</span>
+                  </span>
+                </button>
+              )}
+            </div>
+            {imageStatusMessage && (
+              <p
+                className={imageError ? "send-image-error" : "send-image-note"}
+                role="status"
+                aria-live="polite"
+              >
+                {imageStatusMessage}
+              </p>
+            )}
+            <div className="send-image-inline">
+              <label className="checkbox-line">
+                <input
+                  type="checkbox"
+                  checked={imageEnabled}
+                  disabled={running || imageBusy}
+                  onChange={(e) => {
+                    setImageEnabled(e.target.checked);
+                  }}
+                />
+                <span>{t("sendImage.enable")}</span>
+              </label>
+              <span className="text-xs text-[var(--muted-fg)]">{t("sendImage.enableHint")}</span>
+            </div>
+            <fieldset
+              className={`send-image-modes${imageModesDisabled ? " is-disabled" : ""}`}
+              disabled={imageModesDisabled}
+            >
+              <legend className="send-image-sr-only">{t("sendImage.modeLegend")}</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label
+                  className={`mode-button send-image-mode${
+                    imageEnabled && imageSendMode === "with_greeting" ? " active" : ""
+                  }${imageModesDisabled ? " is-disabled" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    name="image-send-mode"
+                    value="with_greeting"
+                    checked={imageSendMode === "with_greeting"}
+                    onChange={() => setImageSendMode("with_greeting")}
+                  />
+                  <span className="send-image-mode-text">
+                    <strong>{t("sendImage.afterGreeting")}</strong>
+                    <small>{t("sendImage.afterGreetingDesc")}</small>
+                  </span>
+                </label>
+                <label
+                  className={`mode-button send-image-mode${
+                    imageEnabled && imageSendMode === "image_only" ? " active" : ""
+                  }${imageModesDisabled ? " is-disabled" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    name="image-send-mode"
+                    value="image_only"
+                    checked={imageSendMode === "image_only"}
+                    onChange={() => setImageSendMode("image_only")}
+                  />
+                  <span className="send-image-mode-text">
+                    <strong>{t("sendImage.imageOnly")}</strong>
+                    <small>{t("sendImage.imageOnlyDesc")}</small>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+            {mode === "scan" && <p className="send-image-note">{t("sendImage.scanNote")}</p>}
+            <div className="send-image-notes">
+              <span>{t("sendImage.rules.oneImage")}</span>
+              <span>{t("sendImage.rules.quota")}</span>
+              <span>{t("sendImage.rules.local")}</span>
+              <span>{t("sendImage.profileTargetHint", { name: imageTargetProfile })}</span>
+            </div>
           </Panel>
 
           <Panel title={t("panel.sendPolicy")}>
@@ -564,9 +961,9 @@ export default function Dashboard() {
           </Panel>
 
           <div className="flex flex-wrap items-center gap-3">
-            <button className="btn-primary" onClick={startRun} disabled={running || busy}>{t("button.start")}</button>
+            <button className="btn-primary" onClick={startRun} disabled={running || busy || imageBusy}>{t("button.start")}</button>
             <button className="btn-secondary" onClick={stopRun} disabled={!running || busy}>{t("button.stop")}</button>
-            <button className="btn-secondary" onClick={saveConfig} disabled={busy}>{t("button.saveProfile")}</button>
+            <button className="btn-secondary" onClick={saveConfig} disabled={busy || imageBusy}>{t("button.saveProfile")}</button>
             {message && <span className="message-line">{message}</span>}
           </div>
         </section>
@@ -579,6 +976,7 @@ export default function Dashboard() {
                 busy={busy}
                 onDecision={submitReviewDecision}
                 t={t}
+                imagePreview={imagePreview}
               />
             </Panel>
           )}
@@ -730,23 +1128,53 @@ function ReviewCard({
   busy,
   onDecision,
   t,
+  imagePreview,
 }: {
   pending: Record<string, unknown>;
   busy: boolean;
   onDecision: (decision: "send" | "skip" | "quit") => void;
   t: (key: string, vars?: Record<string, string | number>) => string;
+  imagePreview: ImagePreview | null;
 }) {
   const job = asRecord(pending.job);
   const details = asRecord(pending.details);
+  const imageMode = asString(pending.image_mode, "off");
+  const imageFile = asString(pending.image_file, "");
+  const sendsImage =
+    (imageMode === "with_greeting" || imageMode === "image_only") && Boolean(imageFile);
+  // 审核事件与图片预览都以文件名为准（后端 payload 取 Path.name）。
+  const preview = sendsImage && imagePreview && imagePreview.name === imageFile ? imagePreview : null;
   return (
     <div className="space-y-3">
       <div className="review-title">{formatJobLine(job)}</div>
       <InfoLine label={t("review.matchInfo")} value={asString(details.reason, "-")} />
       <InfoLine label={t("review.jobDetail")} value={asString(pending.job_description, "-")} />
-      <div>
-        <span className="field-label">{t("review.greeting")}</span>
-        <pre className="review-greeting">{asString(pending.greeting, "")}</pre>
-      </div>
+      {imageMode !== "image_only" && (
+        <div>
+          <span className="field-label">{t("review.greeting")}</span>
+          <pre className="review-greeting">{asString(pending.greeting, "")}</pre>
+        </div>
+      )}
+      {sendsImage && (
+        <div>
+          <span className="field-label">
+            {t(imageMode === "image_only" ? "sendImage.review.imageOnlyLabel" : "sendImage.review.imageLabel")}
+          </span>
+          {preview ? (
+            <div className="send-image-review">
+              <img src={preview.dataUrl} alt={preview.name} />
+              <div className="send-image-review-meta">
+                <strong>{preview.name}</strong>
+                <span>{imageMeta(preview)}</span>
+              </div>
+            </div>
+          ) : (
+            <div className="send-image-review-note">
+              {t("sendImage.review.previewUnavailable", { name: imageFile || "-" })}
+            </div>
+          )}
+        </div>
+      )}
       <div className="grid grid-cols-3 gap-2">
         <button className="btn-primary" onClick={() => onDecision("send")} disabled={busy}>{t("button.send")}</button>
         <button className="btn-secondary" onClick={() => onDecision("skip")} disabled={busy}>{t("button.skip")}</button>

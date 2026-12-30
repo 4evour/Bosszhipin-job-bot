@@ -18,6 +18,7 @@ from dataclasses import dataclass
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -1206,6 +1207,129 @@ async def send_chat_message(text: str) -> None:
         log.warning("未找到‘发送’按钮，回退使用回车发送")
         await chat.send_keys("\n")
     await asyncio.sleep(1)
+
+
+_CHAT_IMAGE_INPUT_SELECTOR = '.btn-sendimg input[type="file"]'
+_SELF_CHAT_IMAGE_COUNT_JS = """
+JSON.stringify((() => {
+  const nodes = document.querySelectorAll(
+    '.message-item.item-myself .message-image-content img.message-image'
+  );
+  return {count: nodes.length, total: document.querySelectorAll('.message-item').length};
+})())
+"""
+
+
+async def _read_self_chat_image_state(
+    timeout: float = 5.0,
+) -> tuple[int | None, int | None]:
+    result = await _safe_evaluate(_SELF_CHAT_IMAGE_COUNT_JS, timeout=timeout)
+    if not isinstance(result, dict):
+        return None, None
+    if "count" not in result:
+        # _safe_evaluate 在 evaluate 超时/异常时返回空 dict；不能把这种情况
+        # 当成“0 张图片”，否则轮询会误判为超时。
+        return None, None
+    if result.get("count") is None:
+        return None, None
+    try:
+        count = int(result["count"])
+    except (TypeError, ValueError):
+        return None, None
+    try:
+        total = int(result["total"]) if result.get("total") is not None else None
+    except (TypeError, ValueError):
+        total = None
+    return count, total
+
+
+async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
+    """把预选图片发到当前 BOSS 聊天窗口。
+
+    BOSS 的图片入口在 ``.btn-sendimg`` 按钮内，是一个隐藏的 ``input[type=file]``；
+    选中文件后页面会自行上传并发送，没有额外的“发送图片”按钮。这里通过
+    CDP ``DOM.setFileInputFiles``（nodriver 的 ``Element.send_file``）写入文件，
+    然后以聊天区出现新的己方图片消息作为成功判据。
+    """
+    path = Path(image_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"发送图片不存在：{image_path}")
+    if _tab is None:
+        raise RuntimeError("浏览器页面尚未打开，无法发送图片")
+
+    baseline, total_messages = await _read_self_chat_image_state()
+    if baseline is None:
+        raise RuntimeError(
+            "无法读取当前聊天窗口的己方图片消息数，已中止发送图片（页面可能未加载完成）"
+        )
+    if baseline == 0 and total_messages:
+        log.warning(
+            "当前会话已有 %d 条消息但未发现己方图片消息；若历史中本应有图片，"
+            "请检查 BOSS 聊天 DOM 是否改版",
+            total_messages,
+        )
+    find_error: Exception | None = None
+    try:
+        upload_input = await _tab.select(_CHAT_IMAGE_INPUT_SELECTOR, timeout=10)
+    except Exception as e:  # noqa: BLE001 - 转成可读的发送错误
+        log.warning("查找聊天图片上传入口失败：%s", e)
+        find_error = e
+        upload_input = None
+    if upload_input is None:
+        if find_error is not None:
+            raise RuntimeError(
+                f"查找 BOSS 聊天图片上传入口失败：{find_error}"
+            ) from find_error
+        raise RuntimeError(
+            "未找到 BOSS 聊天图片上传入口（.btn-sendimg input[type=file]）"
+        )
+
+    try:
+        await upload_input.send_file(str(path.resolve()))
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"触发图片上传失败：{type(e).__name__}: {e}") from e
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    zero_message_polls = 0
+    while loop.time() < deadline:
+        await asyncio.sleep(0.5)
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            break
+        current, current_total = await _read_self_chat_image_state(
+            timeout=min(5.0, remaining)
+        )
+        if current is None or current_total == 0:
+            # 页面未渲染完成或聊天消息选择器失效时，count/total 会同时为 0。
+            # 短暂等待重试；持续读不到任何消息项时给出明确原因，避免把
+            # DOM 问题伪装成 30 秒上传超时。
+            zero_message_polls += 1
+            if zero_message_polls >= 10:
+                if current is None:
+                    raise RuntimeError(
+                        "无法读取聊天消息状态（页面未响应或 BOSS 聊天 DOM 可能已改版），"
+                        "无法确认图片是否已发送"
+                    )
+                raise RuntimeError(
+                    "未检测到聊天消息列表（.message-item）：页面可能未加载完成，"
+                    "或 BOSS 聊天 DOM 已改版，无法确认图片是否已发送"
+                )
+            continue
+        zero_message_polls = 0
+        if current > baseline:
+            log.info(
+                "已发送图片：%s（聊天区图片消息 %d -> %d）",
+                path.name,
+                baseline,
+                current,
+            )
+            await asyncio.sleep(1)
+            return
+    raise RuntimeError(
+        f"发送图片超时（{timeout:g} 秒内未在聊天区看到新的图片消息）：{path.name}。"
+        "请检查 BOSS 是否提示图片上限、格式受限或上传失败。"
+    )
 
 
 async def click_send_resume(timeout: float = 5) -> bool:

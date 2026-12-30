@@ -2,6 +2,7 @@ export type Mode = "scan" | "review" | "auto";
 export type MatchMode = "contains" | "regex" | "exact";
 export type Scope = "title" | "description" | "title_description" | "location" | "all";
 export type FilterPolicy = "warning" | "strict";
+export type ImageSendMode = "with_greeting" | "image_only";
 
 export type RuleForm = {
   requiredKeywords: string;
@@ -22,6 +23,9 @@ export type ProfileFormValues = {
   filterPolicy: FilterPolicy;
   mode: Mode;
   greetingPath: string;
+  imageEnabled?: boolean;
+  imageSendMode?: ImageSendMode;
+  imageFile?: string;
   delayMin: string;
   delayMax: string;
   maxSent: string;
@@ -58,6 +62,8 @@ export type BuiltProfileData = {
   send: {
     mode: Mode;
     greeting_file: string;
+    image_mode?: ImageSendMode;
+    image_file?: string;
     delay_min: number;
     delay_max: number;
     max_sent: number;
@@ -88,6 +94,23 @@ export function buildProfileData(values: ProfileFormValues): BuiltProfileData {
     search.start_url = startUrl;
   }
 
+  const send: BuiltProfileData["send"] = {
+    mode: values.mode,
+    greeting_file: values.greetingPath.trim() || "./greetings/default.txt",
+    delay_min: numberOrDefault(values.delayMin, 10),
+    delay_max: numberOrDefault(values.delayMax, 60),
+    max_sent: numberOrDefault(values.maxSent, 50),
+    daily_sent_limit: numberOrDefault(values.dailyLimit, 80),
+    stop_on_captcha: values.stopOnCaptcha,
+  };
+  if (values.imageEnabled) {
+    const imageSendMode: ImageSendMode =
+      values.imageSendMode === "image_only" ? "image_only" : "with_greeting";
+    send.image_mode = imageSendMode;
+  }
+  const imageFile = (values.imageFile ?? "").trim().replace(/\\/g, "/");
+  if (imageFile) send.image_file = imageFile;
+
   return {
     search,
     page_filters: {
@@ -103,15 +126,7 @@ export function buildProfileData(values: ProfileFormValues): BuiltProfileData {
         exclude: buildRuleBlock(values.rule, excludeKeywords),
       },
     },
-    send: {
-      mode: values.mode,
-      greeting_file: values.greetingPath.trim() || "./greetings/default.txt",
-      delay_min: numberOrDefault(values.delayMin, 10),
-      delay_max: numberOrDefault(values.delayMax, 60),
-      max_sent: numberOrDefault(values.maxSent, 50),
-      daily_sent_limit: numberOrDefault(values.dailyLimit, 80),
-      stop_on_captcha: values.stopOnCaptcha,
-    },
+    send,
     state: {
       seen_jobs_file: "./logs/seen_jobs.jsonl",
       sent_log_file: "./logs/sent_jobs.jsonl",

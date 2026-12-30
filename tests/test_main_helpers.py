@@ -186,6 +186,162 @@ class TestApplyProfileToEnv:
         assert exc.value.code == 1
         assert "找不到招呼语文件" in capsys.readouterr().out
 
+    def test_image_profile_sets_mode_and_absolute_image_path(
+        self, monkeypatch, tmp_path
+    ):
+        (tmp_path / "greetings").mkdir()
+        (tmp_path / "greetings" / "default.txt").write_text(
+            "您好，我想应聘后端开发实习。", encoding="utf-8"
+        )
+        image = tmp_path / "send_images" / "gui-default" / "resume.png"
+        image.parent.mkdir(parents=True)
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+
+        main.apply_profile_to_env(
+            {
+                "send": {
+                    "mode": "auto",
+                    "greeting_file": "./greetings/default.txt",
+                    "image_mode": "with_greeting",
+                    "image_file": "./send_images/gui-default/resume.png",
+                }
+            },
+            base_dir=tmp_path,
+        )
+
+        assert os.environ["BOSS_SEND_IMAGE_MODE"] == "with_greeting"
+        assert os.environ["BOSS_SEND_IMAGE_FILE"] == str(image)
+        assert os.environ["BOSS_FIXED_GREETING"] == "您好，我想应聘后端开发实习。"
+
+    def test_image_only_profile_may_omit_or_miss_greeting_file(
+        self, monkeypatch, tmp_path
+    ):
+        image = tmp_path / "resume.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+
+        main.apply_profile_to_env(
+            {
+                "send": {
+                    "mode": "auto",
+                    "greeting_file": "missing-greeting.txt",
+                    "image_mode": "image_only",
+                    "image_file": "resume.png",
+                }
+            },
+            base_dir=tmp_path,
+        )
+
+        assert os.environ["BOSS_SEND_IMAGE_MODE"] == "image_only"
+        assert os.environ["BOSS_SEND_IMAGE_FILE"] == str(image)
+        assert "BOSS_FIXED_GREETING" not in os.environ
+
+    def test_image_profile_defaults_off_and_clears_previous_env(
+        self, monkeypatch, tmp_path
+    ):
+        image = tmp_path / "resume.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+        main.apply_profile_to_env(
+            {
+                "send": {
+                    "mode": "auto",
+                    "image_mode": "with_greeting",
+                    "image_file": "resume.png",
+                }
+            },
+            base_dir=tmp_path,
+        )
+        assert "BOSS_SEND_IMAGE_FILE" in os.environ
+
+        main.apply_profile_to_env({"send": {"mode": "scan"}}, base_dir=tmp_path)
+
+        assert os.environ["BOSS_SEND_IMAGE_MODE"] == "off"
+        assert "BOSS_SEND_IMAGE_FILE" not in os.environ
+
+    @pytest.mark.parametrize(
+        ("send_config", "expected"),
+        [
+            (
+                {"mode": "auto", "image_mode": "with_greeting", "image_file": "missing.png"},
+                "找不到发送图片文件",
+            ),
+            ({"mode": "auto", "image_mode": "image_only"}, "缺少 profile.send.image_file"),
+            (
+                {"mode": "auto", "image_mode": "with_greeting", "image_file": "resume.txt"},
+                "发送图片格式不支持",
+            ),
+            (
+                {"mode": "auto", "image_mode": "sometimes", "image_file": "resume.png"},
+                "image_mode 不支持",
+            ),
+        ],
+    )
+    def test_invalid_image_profile_exits(
+        self, monkeypatch, tmp_path, capsys, send_config, expected
+    ):
+        (tmp_path / "resume.png").write_bytes(b"\x89PNG\r\n\x1a\npayload")
+        (tmp_path / "resume.txt").write_text("not an image", encoding="utf-8")
+
+        with pytest.raises(SystemExit) as exc:
+            main.apply_profile_to_env(
+                {"send": send_config},
+                base_dir=tmp_path,
+            )
+
+        assert exc.value.code == 1
+        assert expected in capsys.readouterr().out
+
+    def test_scan_profile_ignores_image_requirements(self, monkeypatch, tmp_path):
+        main.apply_profile_to_env(
+            {
+                "send": {
+                    "mode": "scan",
+                    "image_mode": "with_greeting",
+                    "image_file": "missing.png",
+                    "greeting_file": "missing-greeting.txt",
+                }
+            },
+            base_dir=tmp_path,
+        )
+
+        assert os.environ["BOSS_SEND_IMAGE_MODE"] == "off"
+        assert "BOSS_SEND_IMAGE_FILE" not in os.environ
+        assert "BOSS_FIXED_GREETING" not in os.environ
+
+    def test_scan_profile_ignores_unknown_image_mode(self, monkeypatch, tmp_path):
+        main.apply_profile_to_env(
+            {
+                "send": {
+                    "mode": "scan",
+                    "image_mode": "sometimes",
+                    "image_file": "missing.png",
+                }
+            },
+            base_dir=tmp_path,
+        )
+
+        assert os.environ["BOSS_SEND_IMAGE_MODE"] == "off"
+        assert "BOSS_SEND_IMAGE_FILE" not in os.environ
+
+    def test_image_path_falls_back_to_cwd(self, monkeypatch, tmp_path):
+        cwd = tmp_path / "cwd"
+        cwd.mkdir()
+        image = cwd / "resume.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+        monkeypatch.chdir(cwd)
+
+        main.apply_profile_to_env(
+            {
+                "send": {
+                    "mode": "auto",
+                    "image_mode": "with_greeting",
+                    "image_file": "resume.png",
+                }
+            },
+            base_dir=tmp_path / "somewhere-else",
+        )
+
+        assert os.environ["BOSS_SEND_IMAGE_FILE"] == str(image.resolve())
+
 
 class TestCliMainProfile:
     def test_cli_main_loads_profile_before_running(self, monkeypatch, tmp_path):

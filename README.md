@@ -6,13 +6,14 @@
 
 建议先在 BOSS 网页端手动筛选城市、学历、活跃状态等条件，再开始处理岗位。BOSS 网页端的推荐流和 App 端并不完全一致，直接使用默认推荐可能会出现岗位相关性不足的情况。
 
-目前还没有自动发送附件简历的功能。招聘者要求简历时，请及时手动回复。
+目前还没有自动发送附件简历的功能。招聘者要求简历时，请及时手动回复。如果需要在招呼语后附带一张固定图片（或只发送图片），可以使用下面的「发送图片」功能；图片消息不等同于 BOSS 的附件简历。
 
-本项目只做三件事：
+本项目主要做这些事：
 
 - 打开 BOSS、复用独立 Chrome profile 登录态。
 - 按本地关键词规则筛选岗位。
 - 使用你自己填写的固定招呼语，在 `scan` / `review` / `auto` 模式下记录、审核或发送。
+- 可选地附带一张固定图片：先发招呼语再发图，或只发图片。
 
 本项目不再提供 LLM 生成招呼语、简历解析、RAG、向量库或 provider 配置。你不需要配置任何 AI API key。
 
@@ -91,6 +92,7 @@ GUI 中配置：
 - 可选的必须包含关键词，留空表示不限制
 - 方向关键词，默认 `后端开发,ai`
 - 固定招呼语
+- 发送图片（可选：上传一张固定图片，选择「先发招呼语，再发送图片」或「只发送图片」）
 - 随机等待秒数、单次发送上限、每日发送上限
 - 是否 dry-run、是否遇验证码停止
 
@@ -190,6 +192,30 @@ send:
 
 匹配顺序固定为 `exclude -> required -> any`。默认建议只匹配 `title`，避免岗位详情里的页面噪声影响判断。
 
+## 发送图片
+
+GUI 的「发送图片」面板位于「固定招呼语」和「发送策略」之间。上传一张固定图片并勾选「启用发送图片」后，可以选择：
+
+- **先发招呼语，再发送图片**：先按原流程发送固定招呼语，成功后紧接着发送这张图片；
+- **只发送图片，不发送招呼语**：不发送固定招呼语，直接发送这张图片（此时固定招呼语不校验、可以为空）。
+
+也可以直接在 profile 的 `send` 中配置：
+
+```yaml
+send:
+  mode: review
+  greeting_file: ./greetings/default.txt
+  image_mode: with_greeting   # off | with_greeting | image_only
+  image_file: ./send_images/gui-default/resume.png
+```
+
+- `image_mode: off`（默认）保持原有行为；`with_greeting` 会先发固定招呼语，再发图片；`image_only` 只发图片。
+- GUI 上传的图片保存在 `./send_images/<profile>/`（已加入 `.gitignore`），profile 里保存本机路径（CLI 手工填写时也支持相对路径）；每个 profile 只保留一张图。
+- 支持 JPG / PNG / GIF，单张不超过 10 MB；一张图随一次岗位触达发送，仍受单次/每日发送上限和随机等待约束。
+- 扫描模式和 Dry-run 不发送图片；逐条审核模式会在确认卡片里显示将发送的图片预览。
+- 图片通过 BOSS 网页聊天的图片入口发送。如果固定招呼语已经发出而图片发送失败，本次运行会停止并报错，不会记为完整成功。
+- 「只发送图片」只表示本工具不发送固定招呼语；BOSS 在点击「立即沟通」时是否自动带出平台默认招呼语，属于平台行为，需要以实际页面为准。
+
 ## 页面筛选
 
 profile 中可以配置 BOSS 页面筛选：
@@ -224,6 +250,8 @@ page_filters:
 | `BOSS_LABEL` | 岗位搜索词 |
 | `BOSS_START_URL` | CLI 的 BOSS 起始页 URL，可粘贴你手动筛好的搜索页；GUI 使用当前浏览器页面 |
 | `BOSS_FIXED_GREETING` | 固定招呼语 |
+| `BOSS_SEND_IMAGE_MODE` | `off` / `with_greeting` / `image_only`（通常由 profile 写入） |
+| `BOSS_SEND_IMAGE_FILE` | 发送图片路径（通常由 profile 写入） |
 | `BOSS_SCAN_ONLY` | `1` 表示扫描模式 |
 | `BOSS_REVIEW_BEFORE_SEND` | `1` 表示逐条审核 |
 | `BOSS_AUTO_SEND_FIXED_GREETING` | `1` 表示自动发送固定招呼语 |
@@ -280,7 +308,7 @@ BOSS_AUTO_SEND_DAILY_LIMIT=80
 
 `auto` 模式每次发送后会在最小值和最大值之间随机等待。
 
-`delay_min`、`delay_max`、`max_sent` 和 `daily_sent_limit` 主要用于 `auto` 模式；`scan` 模式的扫描数量由 `BOSS_SCAN_MAX_JOBS` 控制。`scan` 不需要填写固定招呼语，`review` 和 `auto` 才会校验招呼语。
+`delay_min`、`delay_max`、`max_sent` 和 `daily_sent_limit` 主要用于 `auto` 模式；`scan` 模式的扫描数量由 `BOSS_SCAN_MAX_JOBS` 控制。`scan` 不需要填写固定招呼语，`review` 和 `auto` 才会校验招呼语；如果选择 `image_mode: image_only`，固定招呼语同样不需要。
 
 ### 发送后跳到聊天页怎么办？
 

@@ -85,8 +85,8 @@ jobs:
               exit 1
             fi
           done
-          if git ls-files | grep -qE "^chrome_profile(-[a-z]+)?/|^vectorstores/|^logs/"; then
-            echo "❌ 仓库里追踪了 chrome_profile/ vectorstores/ logs/ 之一，应该都在 .gitignore"
+          if git ls-files | grep -qE "^chrome_profile(-[a-z]+)?/|^vectorstores/|^logs/|^send_images/"; then
+            echo "❌ 仓库里追踪了 chrome_profile/ vectorstores/ logs/ send_images/ 之一，应该都在 .gitignore"
             exit 1
           fi
           echo "✅ 敏感产物未被追踪"

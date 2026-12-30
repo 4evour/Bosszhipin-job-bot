@@ -30,6 +30,7 @@
 
 from os import environ
 from pathlib import Path
+import asyncio
 
 # pytauri 多 example 共存时用，单 example 不需要——保留以匹配官方模板。
 environ.setdefault("_PYTAURI_DIST", "pytauri-wheel")
@@ -38,7 +39,7 @@ import logging
 from typing import Optional
 
 from anyio.from_thread import start_blocking_portal
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 from pytauri import Commands
 from pytauri.ipc import JavaScriptChannelId
@@ -109,11 +110,18 @@ def _build_main_loop_factory(config: RunConfig):
             environ["BOSS_LABEL"] = config.label
         if config.profile:
             loaded_profile = load_profile(config.profile)
-            apply_profile_to_env(
-                loaded_profile.data,
-                base_dir=loaded_profile.path.parent.parent,
-                profile_name=loaded_profile.name,
-            )
+            try:
+                apply_profile_to_env(
+                    loaded_profile.data,
+                    base_dir=loaded_profile.path.parent.parent,
+                    profile_name=loaded_profile.name,
+                )
+            except SystemExit as exc:
+                # CLI 入口用 sys.exit 输出配置错误；GUI 里要转成运行时错误，
+                # 否则会从 asyncio task 里冒出 SystemExit。
+                raise RuntimeError(
+                    "profile 配置校验失败：请检查发送图片/招呼语文件是否存在且格式正确"
+                ) from exc
             # GUI 表单里的搜索词优先，便于用户临时调整后直接运行。
             if config.label:
                 environ["BOSS_LABEL"] = config.label
@@ -291,6 +299,55 @@ async def save_greeting(body: _SaveGreetingBody) -> dict[str, str]:
         if body.path
         else _save_greeting(body.text)
     )
+
+
+_MAX_SEND_IMAGE_BASE64_CHARS = ((10 * 1024 * 1024 + 2) // 3) * 4 + 32
+
+
+class _SaveSendImageBody(_CamelModel):
+    profile: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    filename: str = Field(min_length=1, max_length=255)
+    data_base64: str = Field(min_length=1, max_length=_MAX_SEND_IMAGE_BASE64_CHARS)
+
+
+class _SendImagePathBody(_CamelModel):
+    # 空串/空白由 profile_io.get_send_image 统一校验并给出中文提示，避免两层
+    # 校验语义不一致；这里只限制 IPC 入参上限。
+    path: str = Field(max_length=1024)
+
+
+@commands.command()
+async def save_send_image(body: _SaveSendImageBody) -> dict:
+    """保存用户为当前 profile 上传的固定发送图片。
+
+    文件名清洗、格式/大小校验与目录约束统一由 ``profile_io.save_send_image``
+    负责；这里只做 IPC 透传。
+    """
+    from boss_zhipin.gui.profile_io import save_send_image as _save_send_image
+
+    try:
+        return await asyncio.to_thread(
+            _save_send_image, body.profile, body.filename, body.data_base64
+        )
+    except (ValueError, OSError) as exc:
+        # 统一成带可读原因的运行时错误，避免畸形 base64 / 写入失败直接冒出
+        # 底层异常类型让前端难以区分参数错误和内部故障。
+        raise RuntimeError(str(exc)) from exc
+
+
+@commands.command()
+async def get_send_image(body: _SendImagePathBody) -> dict:
+    """读取已保存的发送图片，返回 metadata 与 GUI 预览 data URL。
+
+    路径必须位于 ``send_images`` 目录内，校验由 ``profile_io.get_send_image``
+    负责；这里只做 IPC 透传。
+    """
+    from boss_zhipin.gui.profile_io import get_send_image as _get_send_image
+
+    try:
+        return await asyncio.to_thread(_get_send_image, body.path)
+    except (ValueError, OSError) as exc:
+        raise RuntimeError(str(exc)) from exc
 
 
 @commands.command()
