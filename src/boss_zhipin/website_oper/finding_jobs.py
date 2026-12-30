@@ -1241,11 +1241,6 @@ async def _read_self_chat_image_state(
     return count, total
 
 
-async def _count_self_chat_images(timeout: float = 5.0) -> int | None:
-    count, _total = await _read_self_chat_image_state(timeout=timeout)
-    return count
-
-
 async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
     """把预选图片发到当前 BOSS 聊天窗口。
 
@@ -1294,13 +1289,30 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
+    zero_message_polls = 0
     while loop.time() < deadline:
         await asyncio.sleep(0.5)
         remaining = deadline - loop.time()
         if remaining <= 0:
             break
-        current = await _count_self_chat_images(timeout=min(5.0, remaining))
-        if current is not None and current > baseline:
+        current, current_total = await _read_self_chat_image_state(
+            timeout=min(5.0, remaining)
+        )
+        if current is None:
+            continue
+        if current_total == 0:
+            # 页面未渲染完成或聊天消息选择器失效时，count/total 会同时为 0。
+            # 短暂等待重试；持续读不到任何消息项时给出明确原因，避免把
+            # DOM 问题伪装成 30 秒上传超时。
+            zero_message_polls += 1
+            if zero_message_polls >= 10:
+                raise RuntimeError(
+                    "未检测到聊天消息列表（.message-item）：页面可能未加载完成，"
+                    "或 BOSS 聊天 DOM 已改版，无法确认图片是否已发送"
+                )
+            continue
+        zero_message_polls = 0
+        if current > baseline:
             log.info(
                 "已发送图片：%s（聊天区图片消息 %d -> %d）",
                 path.name,

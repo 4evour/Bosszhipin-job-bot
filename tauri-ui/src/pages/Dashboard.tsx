@@ -132,6 +132,8 @@ export default function Dashboard() {
   const imageLoadTokenRef = useRef(0);
   const imageOnly = imageEnabled && imageSendMode === "image_only";
   const greetingSkipped = imageOnly && mode !== "scan";
+  const imageTargetProfile = profileName.trim() || DEFAULT_PROFILE_NAME;
+  const imageModesDisabled = !imageEnabled || running || imageBusy;
 
   useEffect(() => {
     refreshProfiles(profileName);
@@ -347,10 +349,10 @@ export default function Dashboard() {
     if (!profileName.trim()) return t("validation.profileName");
     if ((mode === "review" || mode === "auto") && !imageOnly && !greeting.trim()) return t("validation.greeting");
     if (mode === "auto" && !rule.anyKeywords.trim()) return t("validation.anyKeywords");
-    // 预览失败只作为提示；真正能否发送由后端校验图片文件决定，避免一次
-    // 预览读取抖动就阻止用户运行。
-    if (mode !== "scan" && imageEnabled && !imageFile) {
-      return imageError || t("validation.imageMissing");
+    if (mode !== "scan" && imageEnabled) {
+      if (!imageFile) return imageError || t("validation.imageMissing");
+      // 磁盘上的图片可能已被删除或替换；预览未就绪时不允许带着失效路径启动。
+      if (!imagePreview) return imageError || t("sendImage.previewLoading");
     }
     return null;
   }
@@ -469,37 +471,46 @@ export default function Dashboard() {
       return;
     }
     // 与 saveConfig 的 savedName 保持同一规则，避免图片写到另一个 profile 目录。
-    const profile = profileName.trim() || DEFAULT_PROFILE_NAME;
+    const profile = imageTargetProfile;
+    const token = imageLoadTokenRef.current + 1;
+    imageLoadTokenRef.current = token;
     setImageBusy(true);
     setImageError(null);
-    let dataUrl = "";
     try {
-      dataUrl = await readFileAsDataUrl(file);
-    } catch {
-      setImageBusy(false);
-      setImageError(t("sendImage.error.read"));
-      return;
-    }
-    let saved: SendImageInfo;
-    try {
-      const marker = "base64,";
-      const markerIndex = dataUrl.indexOf(marker);
-      const base64 = markerIndex >= 0 ? dataUrl.slice(markerIndex + marker.length) : "";
-      if (!dataUrl.startsWith("data:image/") || !base64) {
-        throw new Error("图片数据格式无效");
+      let dataUrl = "";
+      try {
+        dataUrl = await readFileAsDataUrl(file);
+      } catch {
+        setImageError(t("sendImage.error.read"));
+        return;
       }
-      saved = await ipc.saveSendImage(profile, file.name, base64);
-    } catch (err) {
-      setImageBusy(false);
-      setImageError(t("sendImage.error.saveFailed", { error: String(err) }));
-      return;
-    }
-    // 文件已落盘后立即同步 imageFile；预览生成失败不能把保存结果判为失败。
-    imageLoadTokenRef.current += 1;
-    setImageFile(saved.path);
-    setImageError(null);
-    try {
-      const dimensions = await loadImageDimensions(dataUrl);
+      let saved: SendImageInfo;
+      try {
+        const marker = "base64,";
+        const markerIndex = dataUrl.indexOf(marker);
+        const base64 = markerIndex >= 0 ? dataUrl.slice(markerIndex + marker.length) : "";
+        if (!dataUrl.startsWith("data:image/") || !base64) {
+          throw new Error("图片数据格式无效");
+        }
+        saved = await ipc.saveSendImage(profile, file.name, base64);
+      } catch (err) {
+        if (imageLoadTokenRef.current === token) {
+          setImageError(t("sendImage.error.saveFailed", { error: String(err) }));
+        }
+        return;
+      }
+      // 上传期间切换了 profile 时，不把旧 profile 的结果写回当前表单。
+      if (imageLoadTokenRef.current !== token) return;
+      // 文件已落盘后立即同步 imageFile；预览生成失败不能把保存结果判为失败。
+      setImageFile(saved.path);
+      setImageError(null);
+      let dimensions = { width: 0, height: 0 };
+      try {
+        dimensions = await loadImageDimensions(dataUrl);
+      } catch {
+        dimensions = { width: 0, height: 0 };
+      }
+      if (imageLoadTokenRef.current !== token) return;
       setImagePreview({
         path: saved.path,
         name: saved.name,
@@ -543,9 +554,9 @@ export default function Dashboard() {
   }
 
   let imageStatusMessage = "";
-  if (imageError) imageStatusMessage = imageError;
-  else if (imageBusy) imageStatusMessage = t("sendImage.uploading");
-  else if (imageEnabled && !imageFile) imageStatusMessage = t("sendImage.error.missing");
+  if (imageBusy) imageStatusMessage = t("sendImage.uploading");
+  else if (imageEnabled && imageError) imageStatusMessage = imageError;
+  else if (imageEnabled && !imageFile) imageStatusMessage = t("sendImage.needUploadHint");
 
   return (
     <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
@@ -728,13 +739,20 @@ export default function Dashboard() {
 
           <Panel title={t("panel.greeting")}>
             <Field label={t("field.greetingFile")}>
-              <input className="field-input" value={greetingPath} onChange={(e) => setGreetingPath(e.target.value)} placeholder="./greetings/default.txt" />
+              <input
+                className="field-input"
+                value={greetingPath}
+                onChange={(e) => setGreetingPath(e.target.value)}
+                placeholder="./greetings/default.txt"
+                disabled={greetingSkipped}
+              />
             </Field>
             <textarea
               className={`field-textarea mt-4 min-h-40${greetingSkipped ? " send-image-muted-input" : ""}`}
               value={greeting}
               onChange={(e) => setGreeting(e.target.value)}
               placeholder={t("placeholder.greeting")}
+              disabled={greetingSkipped}
             />
             {greetingSkipped && <p className="send-image-note">{t("sendImage.greetingSkipNote")}</p>}
           </Panel>
@@ -755,7 +773,13 @@ export default function Dashboard() {
               className={imageDragging ? "send-image-drop is-dragging" : "send-image-drop"}
               onDragOver={(e) => {
                 e.preventDefault();
-                if (!running && !imageBusy) setImageDragging(true);
+                if (
+                  !running &&
+                  !imageBusy &&
+                  Array.from(e.dataTransfer.types).includes("Files")
+                ) {
+                  setImageDragging(true);
+                }
               }}
               onDragLeave={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
@@ -822,7 +846,7 @@ export default function Dashboard() {
             </div>
             {imageStatusMessage && (
               <p
-                className={imageError ? "send-image-error" : "send-image-note"}
+                className={imageEnabled && imageError ? "send-image-error" : "send-image-note"}
                 role="status"
                 aria-live="polite"
               >
@@ -837,7 +861,6 @@ export default function Dashboard() {
                   disabled={running || imageBusy}
                   onChange={(e) => {
                     setImageEnabled(e.target.checked);
-                    if (!e.target.checked) setImageError(null);
                   }}
                 />
                 <span>{t("sendImage.enable")}</span>
@@ -845,15 +868,15 @@ export default function Dashboard() {
               <span className="text-xs text-[var(--muted-fg)]">{t("sendImage.enableHint")}</span>
             </div>
             <fieldset
-              className={`send-image-modes${imageEnabled ? "" : " is-disabled"}`}
-              disabled={!imageEnabled || running || imageBusy}
+              className={`send-image-modes${imageModesDisabled ? " is-disabled" : ""}`}
+              disabled={imageModesDisabled}
             >
               <legend className="send-image-sr-only">{t("sendImage.modeLegend")}</legend>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label
                   className={`mode-button send-image-mode${
                     imageEnabled && imageSendMode === "with_greeting" ? " active" : ""
-                  }${imageEnabled ? "" : " is-disabled"}`}
+                  }${imageModesDisabled ? " is-disabled" : ""}`}
                 >
                   <input
                     type="radio"
@@ -870,7 +893,7 @@ export default function Dashboard() {
                 <label
                   className={`mode-button send-image-mode${
                     imageEnabled && imageSendMode === "image_only" ? " active" : ""
-                  }${imageEnabled ? "" : " is-disabled"}`}
+                  }${imageModesDisabled ? " is-disabled" : ""}`}
                 >
                   <input
                     type="radio"
@@ -891,6 +914,7 @@ export default function Dashboard() {
               <span>{t("sendImage.rules.oneImage")}</span>
               <span>{t("sendImage.rules.quota")}</span>
               <span>{t("sendImage.rules.local")}</span>
+              <span>{t("sendImage.profileTargetHint", { name: imageTargetProfile })}</span>
             </div>
           </Panel>
 

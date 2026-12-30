@@ -122,6 +122,11 @@ def _validate_profile_name(name: str) -> None:
 # ---------- 发送图片：固定单图上传/读取 ----------
 
 
+def _send_image_root(images_dir: str | Path) -> Path:
+    """上传与读取共用的基准目录，避免 cwd 变化时两侧解析不一致。"""
+    return Path(images_dir).resolve()
+
+
 def save_send_image(
     profile: str,
     filename: str,
@@ -140,7 +145,7 @@ def save_send_image(
     fmt, ext, _mime = _detect_send_image_type(raw)
     safe_name = _safe_send_image_name(filename, ext)
 
-    profile_dir = Path(images_dir) / profile.strip()
+    profile_dir = _send_image_root(images_dir) / profile.strip()
     profile_dir.mkdir(parents=True, exist_ok=True)
     target = profile_dir / safe_name
     if target.is_dir():
@@ -178,7 +183,7 @@ def get_send_image(
     if not raw_path:
         raise ValueError("图片路径不能为空")
 
-    root = Path(images_dir).resolve()
+    root = _send_image_root(images_dir)
     candidate = Path(raw_path)
     resolved = (
         candidate.resolve()
@@ -186,7 +191,10 @@ def get_send_image(
         else (Path.cwd() / candidate).resolve()
     )
     if not resolved.is_relative_to(root):
-        raise ValueError("图片路径不在允许的目录内")
+        raise ValueError(
+            f"图片路径不在允许的目录内：{raw_path}；当前基准目录为 {root}。"
+            "如果图片来自其他工作目录或设备，请重新上传图片。"
+        )
     if not resolved.is_file():
         raise FileNotFoundError(f"找不到发送图片：{raw_path}")
 

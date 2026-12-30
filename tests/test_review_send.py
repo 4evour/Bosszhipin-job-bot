@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 from inspect import signature
+import zlib
 
 import pytest
 
@@ -1001,9 +1002,24 @@ def test_auto_send_policy_matches_title_not_description():
 # ---------- 发送图片模式 ----------
 
 
+def _png_chunk(kind: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(kind + data) & 0xFFFFFFFF
+    return len(data).to_bytes(4, "big") + kind + data + crc.to_bytes(4, "big")
+
+
+def _png_bytes(trailing: bytes = b"") -> bytes:
+    ihdr = b"\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IEND", b"")
+        + trailing
+    )
+
+
 def _write_test_image(tmp_path, name: str = "resume.png"):
     image = tmp_path / name
-    image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 24 + b"IEND\xaeB`\x82")
+    image.write_bytes(_png_bytes())
     return image
 
 
@@ -1394,11 +1410,101 @@ def test_image_mode_stay_on_page_confirmation_still_enters_chat(monkeypatch, tmp
     asyncio.run(scenario())
 
 
+def test_image_mode_stay_on_page_failure_reports_greeting_already_sent(
+    monkeypatch, tmp_path
+):
+    async def scenario():
+        sent: list[str] = []
+        sleeps: list[float] = []
+        events: list[tuple[str, dict]] = []
+        image_paths: list[str] = []
+        image = _write_test_image(tmp_path)
+        sent_log = tmp_path / "sent.jsonl"
+
+        async def get_jd(index: int):
+            return "深圳 后端开发实习 Go" if index == 1 else None
+
+        async def stay_on_page(timeout: float = 3):
+            return True
+
+        async def fail_image(path: str):
+            image_paths.append(path)
+            raise RuntimeError("upload timeout")
+
+        monkeypatch.setenv("BOSS_AUTO_SEND_FIXED_GREETING", "1")
+        monkeypatch.setenv("BOSS_FIXED_GREETING", FIXED_GREETING)
+        monkeypatch.setenv("BOSS_AUTO_SEND_MAX_SENT", "1")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "with_greeting")
+        monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(image))
+        monkeypatch.setenv("BOSS_SENT_LOG_FILE", str(sent_log))
+        _patch_browser(monkeypatch, get_jd=get_jd, sent=sent, sleeps=sleeps)
+        _patch_job_postings(
+            monkeypatch, {1: ("后端开发实习", "深圳 后端开发实习 Go")}
+        )
+        monkeypatch.setattr(
+            write_response.finding_jobs,
+            "click_stay_on_page_if_present",
+            stay_on_page,
+        )
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_image", fail_image)
+        monkeypatch.setattr(write_response, "log_attempt", lambda **kwargs: None)
+        monkeypatch.setattr(
+            write_response,
+            "_emit_progress",
+            lambda kind, **payload: events.append((kind, payload)),
+        )
+
+        await write_response.send_job_descriptions_to_chat(
+            usr_name="测试",
+            url="https://example.test",
+            browser_type="chrome",
+            label="",
+            dry_run=False,
+        )
+
+        # 点击“留在此页”后 BOSS 已发出预设招呼语；图片失败时不能再声称
+        # “未发送固定招呼语”，也不能重复发送固定招呼语。
+        assert sent == []
+        assert image_paths == [str(image)]
+        record = json.loads(sent_log.read_text(encoding="utf-8").strip())
+        assert record["status"] == "failed"
+        assert "固定招呼语已发送" in record["match"]["error"]
+        assert "未发送固定招呼语" not in record["match"]["error"]
+        error_events = [payload for kind, payload in events if kind == "error"]
+        assert error_events and "固定招呼语已发送" in error_events[-1]["message"]
+
+    asyncio.run(scenario())
+
+
+def test_resolve_send_image_accepts_valid_trailing_data_and_rejects_truncation(
+    monkeypatch, tmp_path
+):
+    png = tmp_path / "with-trailer.png"
+    png.write_bytes(_png_bytes(b"EXIF-trailer" * 8))
+    jpeg = tmp_path / "with-trailer.jpg"
+    jpeg.write_bytes(
+        b"\xff\xd8\xff\xe0" + b"\x00" * 32 + b"\xff\xd9" + b"trailing-data" * 8
+    )
+    gif = tmp_path / "with-padding.gif"
+    gif.write_bytes(b"GIF89a" + b"\x00" * 24 + b";" + b"\x00" * 12)
+    truncated = tmp_path / "truncated.png"
+    truncated.write_bytes(_png_bytes()[:-8])
+
+    monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "with_greeting")
+    for path in (png, jpeg, gif):
+        monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(path))
+        assert write_response._resolve_send_image("with_greeting") == str(path.resolve())
+
+    monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(truncated))
+    with pytest.raises(RuntimeError, match="不是有效的 PNG/JPG/GIF"):
+        write_response._resolve_send_image("with_greeting")
+
+
 def test_resolve_send_image_returns_absolute_path_and_checks_magic(
     monkeypatch, tmp_path
 ):
     image = tmp_path / "resume.png"
-    image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 24 + b"IEND\xaeB`\x82")
+    image.write_bytes(_png_bytes())
     monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "with_greeting")
     monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(image))
 

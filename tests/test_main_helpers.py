@@ -307,6 +307,21 @@ class TestApplyProfileToEnv:
         assert "BOSS_SEND_IMAGE_FILE" not in os.environ
         assert "BOSS_FIXED_GREETING" not in os.environ
 
+    def test_scan_profile_ignores_unknown_image_mode(self, monkeypatch, tmp_path):
+        main.apply_profile_to_env(
+            {
+                "send": {
+                    "mode": "scan",
+                    "image_mode": "sometimes",
+                    "image_file": "missing.png",
+                }
+            },
+            base_dir=tmp_path,
+        )
+
+        assert os.environ["BOSS_SEND_IMAGE_MODE"] == "off"
+        assert "BOSS_SEND_IMAGE_FILE" not in os.environ
+
     def test_image_path_falls_back_to_cwd(self, monkeypatch, tmp_path):
         cwd = tmp_path / "cwd"
         cwd.mkdir()

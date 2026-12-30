@@ -311,7 +311,9 @@ class _SaveSendImageBody(_CamelModel):
 
 
 class _SendImagePathBody(_CamelModel):
-    path: str = Field(min_length=1, max_length=1024)
+    # 空串/空白由 profile_io.get_send_image 统一校验并给出中文提示，避免两层
+    # 校验语义不一致；这里只限制 IPC 入参上限。
+    path: str = Field(max_length=1024)
 
 
 @commands.command()
@@ -323,9 +325,14 @@ async def save_send_image(body: _SaveSendImageBody) -> dict:
     """
     from boss_zhipin.gui.profile_io import save_send_image as _save_send_image
 
-    return await asyncio.to_thread(
-        _save_send_image, body.profile, body.filename, body.data_base64
-    )
+    try:
+        return await asyncio.to_thread(
+            _save_send_image, body.profile, body.filename, body.data_base64
+        )
+    except (ValueError, OSError) as exc:
+        # 统一成带可读原因的运行时错误，避免畸形 base64 / 写入失败直接冒出
+        # 底层异常类型让前端难以区分参数错误和内部故障。
+        raise RuntimeError(str(exc)) from exc
 
 
 @commands.command()
@@ -337,7 +344,10 @@ async def get_send_image(body: _SendImagePathBody) -> dict:
     """
     from boss_zhipin.gui.profile_io import get_send_image as _get_send_image
 
-    return await asyncio.to_thread(_get_send_image, body.path)
+    try:
+        return await asyncio.to_thread(_get_send_image, body.path)
+    except (ValueError, OSError) as exc:
+        raise RuntimeError(str(exc)) from exc
 
 
 @commands.command()

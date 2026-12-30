@@ -102,6 +102,16 @@ export function formatEventForDisplay(
           "success",
         );
       }
+      if (hasImage && status !== "sent" && status !== "dry_run") {
+        const reason = message || text(payload.error) || matchExplanation;
+        return view(
+          time,
+          `${statusTitle(status)}${suffix}`,
+          `图片未发送：${imageFile || "-"}${reason ? `（${reason}）` : ""}`,
+          payload,
+          "warning",
+        );
+      }
       return view(
         time,
         `${statusTitle(status)}${suffix}`,
@@ -130,6 +140,7 @@ function statusTitle(status: string): string {
   if (status === "sent") return "已发送招呼语";
   if (status === "dry_run") return "Dry-run 命中";
   if (status === "blocked") return "招呼语被拦截";
+  if (status === "failed") return "发送失败";
   return "招呼语处理完成";
 }
 

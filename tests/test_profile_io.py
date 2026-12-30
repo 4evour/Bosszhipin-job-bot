@@ -196,6 +196,23 @@ def test_get_send_image_rejects_paths_outside_upload_dir(tmp_path, monkeypatch):
         get_send_image("send_images/gui-default/missing.png")
 
 
+def test_get_send_image_explains_path_from_other_workdir(tmp_path, monkeypatch):
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    monkeypatch.chdir(first)
+    saved = save_send_image("gui-default", "resume.png", _b64(PNG_BYTES))
+
+    monkeypatch.chdir(second)
+    with pytest.raises(ValueError, match="重新上传"):
+        get_send_image(saved["path"])
+
+    # 显式传入同一个 images_dir 时仍可读取，基准目录由调用方保持一致。
+    preview = get_send_image(saved["path"], images_dir=first / "send_images")
+    assert preview["name"] == "resume.png"
+
+
 def test_get_send_image_reads_data_url_prefix_sent_by_browser(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     prefix = "data:image/png;base64,"

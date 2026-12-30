@@ -127,11 +127,11 @@ def apply_profile_to_env(
     configured_image_mode = (
         str(send_config.get("image_mode") or "off").strip().lower() or "off"
     )
-    if configured_image_mode not in SEND_IMAGE_MODES:
-        _report_config_error(f"profile.send.image_mode 不支持：{configured_image_mode}")
-        sys.exit(1)
     # 扫描模式不发送任何消息，也不校验图片配置；避免扫描被图片文件问题阻塞。
     image_mode = "off" if mode == "scan" else configured_image_mode
+    if mode != "scan" and image_mode not in SEND_IMAGE_MODES:
+        _report_config_error(f"profile.send.image_mode 不支持：{image_mode}")
+        sys.exit(1)
     os.environ["BOSS_SEND_IMAGE_MODE"] = image_mode
     image_file = str(send_config.get("image_file") or "").strip()
     if image_mode != "off":

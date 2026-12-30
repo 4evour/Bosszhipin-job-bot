@@ -87,7 +87,7 @@
 
   .mode-button.active {
     border-color: var(--signal);
-    background: #07120b;
+    background: var(--signal-bg);
   }
 
   .btn-primary,

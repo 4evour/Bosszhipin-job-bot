@@ -70,25 +70,73 @@ SEND_IMAGE_MODES = ("off", "with_greeting", "image_only")
 SUPPORTED_SEND_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif"}
 
 
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _png_has_complete_iend(handle, size: int) -> bool:
+    """顺序解析 PNG chunk，直到找到完整的 IEND；允许 IEND 后带尾随数据。"""
+    offset = len(_PNG_SIGNATURE)
+    while offset + 12 <= size:
+        header = handle.read(8)
+        if len(header) < 8:
+            return False
+        length = int.from_bytes(header[:4], "big")
+        chunk_type = header[4:8]
+        offset += 8
+        if length > 0x7FFFFFFF or offset + length + 4 > size:
+            return False
+        if chunk_type == b"IEND":
+            return length == 0
+        handle.seek(length + 4, 1)
+        offset += length + 4
+    return False
+
+
+def _jpeg_has_eoi(handle, size: int) -> bool:
+    """流式扫描 JPEG 的 EOI 标记；允许 EOI 后附带相机/截图工具的尾随数据。"""
+    handle.seek(3)
+    remaining = max(0, size - 3)
+    carry = b""
+    while remaining > 0:
+        chunk = handle.read(min(64 * 1024, remaining))
+        if not chunk:
+            break
+        remaining -= len(chunk)
+        window = carry + chunk
+        if b"\xff\xd9" in window:
+            return True
+        carry = window[-1:]
+    return False
+
+
+def _gif_has_trailer(handle, size: int) -> bool:
+    handle.seek(max(0, size - 4096))
+    tail = handle.read(4096)
+    return tail.rstrip(b"\x00 \t\r\n").endswith(b";")
+
+
 def _looks_like_supported_send_image(path: Path) -> bool:
-    """轻量检查图片头尾，拦住扩展名伪造或明显截断的文件。"""
+    """检查图片头部魔数与完整结束标记，拦住扩展名伪造或明显截断的文件。
+
+    PNG/JPEG 的文件尾允许存在尾随数据（部分截图/相机工具会附带元数据），
+    因此不能只检查固定长度的尾部窗口。该检查只用于拦截明显损坏的文件，
+    真正的上传与渲染由 BOSS 页面完成。
+    """
     try:
         size = path.stat().st_size
         if size < 16:
             return False
         with path.open("rb") as handle:
             head = handle.read(8)
-            handle.seek(max(0, size - 16))
-            tail = handle.read(16)
+            if head.startswith(_PNG_SIGNATURE):
+                return _png_has_complete_iend(handle, size)
+            if head.startswith(b"\xff\xd8\xff"):
+                return _jpeg_has_eoi(handle, size)
+            if head.startswith((b"GIF87a", b"GIF89a")):
+                return _gif_has_trailer(handle, size)
+            return False
     except OSError:
         return False
-    if head.startswith(b"\x89PNG\r\n\x1a\n"):
-        return b"IEND" in tail
-    if head.startswith(b"\xff\xd8\xff"):
-        return b"\xff\xd9" in tail
-    if head.startswith((b"GIF87a", b"GIF89a")):
-        return tail.rstrip(b"\x00").endswith(b";")
-    return False
 
 
 def _send_image_mode() -> str:
@@ -761,13 +809,14 @@ async def send_response_and_go_back(
     *,
     image_path: str | None = None,
     send_greeting: bool = True,
+    greeting_already_sent: bool = False,
 ) -> None:
     """在 BOSS 聊天页按计划发送（招呼语和/或图片），然后退回列表。
 
     图片发送失败时抛出带“固定招呼语已发送 / 未发送固定招呼语”上下文的错误，
     让主循环停止并把半成功状态暴露在日志和错误事件里。
     """
-    greeting_sent = False
+    greeting_sent = greeting_already_sent
     if send_greeting:
         await finding_jobs.send_chat_message(response)
         greeting_sent = True
@@ -801,12 +850,14 @@ async def click_contact_and_send_response(
     if not await finding_jobs.click_by_xpath(contact_xpath, timeout=10):
         raise RuntimeError("立即沟通按钮未找到")
 
+    greeting_already_sent = False
     if await finding_jobs.click_stay_on_page_if_present():
         if image_path is None:
             log.info("BOSS 已确认发送招呼语，并已留在岗位页")
             return
         # 该确认路径表示 BOSS 已发送预设招呼语；后续只补发图片，避免把固定
         # 招呼语再发一遍。
+        greeting_already_sent = True
         if send_greeting:
             log.info("已点击“留在此页”；招呼语已由 BOSS 发送，后续只补发图片")
             send_greeting = False
@@ -830,6 +881,8 @@ async def click_contact_and_send_response(
         kwargs["image_path"] = image_path
     if not send_greeting:
         kwargs["send_greeting"] = False
+    if greeting_already_sent:
+        kwargs["greeting_already_sent"] = True
     await send_response_and_go_back(response, **kwargs)
 
 
@@ -1432,6 +1485,7 @@ async def send_job_descriptions_to_chat(
                                 letter_len=len(response),
                                 match_explanation=_match_explanation(details),
                                 match_details=details,
+                                **image_fields,
                             )
                             _log_skipped(
                                 skipped_log_path,
@@ -1588,6 +1642,7 @@ async def send_job_descriptions_to_chat(
                                 letter_len=len(response),
                                 match_explanation=_match_explanation(details),
                                 match_details=details,
+                                **image_fields,
                             )
                             _log_skipped(
                                 skipped_log_path,
