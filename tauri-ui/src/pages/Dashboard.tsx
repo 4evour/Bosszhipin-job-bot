@@ -127,15 +127,20 @@ export default function Dashboard() {
   const [imageError, setImageError] = useState<string | null>(null);
   const [imageBusy, setImageBusy] = useState(false);
   const [imageDragging, setImageDragging] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
 
   const logRef = useRef<HTMLPreElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const imageLoadTokenRef = useRef(0);
   const imageUploadTokenRef = useRef(0);
+  const imageBusyRef = useRef(false);
+  const profileOpsRef = useRef(0);
   const imageOnly = imageEnabled && imageSendMode === "image_only";
   const greetingSkipped = imageOnly && mode !== "scan";
   const imageTargetProfile = resolveProfileName(profileName);
-  const imageModesDisabled = !imageEnabled || running || imageBusy;
+  const imageUploadDisabled = running || imageBusy || busy || profileLoading;
+  const imageModesDisabled = !imageEnabled || imageUploadDisabled;
+  const profileControlsDisabled = imageBusy || busy || profileLoading;
 
   useEffect(() => {
     refreshProfiles(profileName);
@@ -190,10 +195,22 @@ export default function Dashboard() {
       : t("status.starting")
     : t("status.idle");
 
+  function beginProfileOp() {
+    profileOpsRef.current += 1;
+    setProfileLoading(true);
+  }
+
+  function endProfileOp() {
+    profileOpsRef.current = Math.max(0, profileOpsRef.current - 1);
+    if (profileOpsRef.current === 0) setProfileLoading(false);
+  }
+
   async function refreshProfiles(preferredName?: string) {
-    if (imageBusy) return;
+    if (imageBusy || imageBusyRef.current) return;
+    beginProfileOp();
     try {
       const result = await ipc.listProfiles();
+      if (imageBusyRef.current) return;
       setProfiles(result.profiles);
       const nextName =
         preferredName && result.profiles.some((item) => item.name === preferredName)
@@ -207,21 +224,29 @@ export default function Dashboard() {
       }
     } catch (err) {
       setMessage(t("message.profileReadFailed", { error: String(err) }));
+    } finally {
+      endProfileOp();
     }
   }
 
   async function loadProfile(name: string) {
-    if (imageBusy) {
+    if (imageBusy || imageBusyRef.current) {
       // 上传进行中禁止回填 profile：旧上传的落盘/预览结果必须还能写回发起时
       // 的目标 profile，避免文件写入旧目录却因 token 失效成为孤立图片。
       setMessage(t("sendImage.switchBlocked"));
       return;
     }
+    beginProfileOp();
     try {
       const profile = await ipc.getProfile(name);
+      // getProfile 等待期间若已开始上传图片，丢弃这次回填结果，不能重置
+      // 图片预览/上传 token；上传结束后用户可重新切换 profile。
+      if (imageBusyRef.current) return;
       hydrateFromProfile(profile);
     } catch (err) {
       setMessage(t("message.profileLoadFailed", { error: String(err) }));
+    } finally {
+      endProfileOp();
     }
   }
 
@@ -230,6 +255,7 @@ export default function Dashboard() {
     // profile 回填或移除图片会让正在进行的旧上传失去当前代次；同时显式
     // 释放其 busy 所有权，旧请求稍后结束也不能清掉新上传的忙碌态。
     imageUploadTokenRef.current += 1;
+    imageBusyRef.current = false;
     setImageBusy(false);
     setImagePreview(null);
     setImageError(null);
@@ -267,6 +293,7 @@ export default function Dashboard() {
   }
 
   function hydrateFromProfile(profile: LoadedProfile) {
+    if (imageBusyRef.current) return;
     const data = profile.data;
     const search = asRecord(data.search);
     const filters = asRecord(asRecord(data.filters).title);
@@ -333,8 +360,12 @@ export default function Dashboard() {
   }
 
   async function saveConfig() {
-    if (imageBusy) {
+    if (imageBusy || imageBusyRef.current) {
       setMessage(t("sendImage.uploading"));
+      return;
+    }
+    if (profileLoading) {
+      setMessage(t("sendImage.profileBusy"));
       return;
     }
     if (mode !== "scan" && imageEnabled && !imageFile) {
@@ -343,6 +374,7 @@ export default function Dashboard() {
     }
     setBusy(true);
     setMessage(null);
+    beginProfileOp();
     try {
       if (!imageOnly) {
         await ipc.saveGreeting(greeting.trim(), greetingPath.trim() || "./greetings/default.txt");
@@ -354,12 +386,14 @@ export default function Dashboard() {
     } catch (err) {
       setMessage(t("message.saveFailed", { error: String(err) }));
     } finally {
+      endProfileOp();
       setBusy(false);
     }
   }
 
   function validateBeforeRun(): string | null {
-    if (imageBusy) return t("sendImage.uploading");
+    if (imageBusy || imageBusyRef.current) return t("sendImage.uploading");
+    if (profileLoading || profileOpsRef.current > 0) return t("sendImage.profileBusy");
     if (mode !== "scan" && !usrName.trim()) return t("validation.userName");
     if (!profileName.trim()) return t("validation.profileName");
     if ((mode === "review" || mode === "auto") && !imageOnly && !greeting.trim()) return t("validation.greeting");
@@ -380,6 +414,7 @@ export default function Dashboard() {
     }
     setBusy(true);
     setMessage(null);
+    beginProfileOp();
     try {
       const page = await ipc.getBrowserPageState();
       if (!page.has_tab) {
@@ -413,6 +448,7 @@ export default function Dashboard() {
       pushLog(`${formatLocalTime()} ${t("message.startFailed", { error: String(err) })}`);
       setMessage(t("message.startFailed", { error: String(err) }));
     } finally {
+      endProfileOp();
       setBusy(false);
     }
   }
@@ -467,7 +503,7 @@ export default function Dashboard() {
   }
 
   function openImagePicker() {
-    if (running || imageBusy) return;
+    if (imageUploadDisabled || imageBusyRef.current || profileOpsRef.current > 0) return;
     const input = imageInputRef.current;
     if (!input) return;
     input.value = "";
@@ -475,7 +511,20 @@ export default function Dashboard() {
   }
 
   async function handleImageFile(file: File | undefined) {
-    if (!file || running || imageBusy) return;
+    if (!file) return;
+    if (
+      running ||
+      imageBusy ||
+      busy ||
+      profileLoading ||
+      imageBusyRef.current ||
+      profileOpsRef.current > 0
+    ) {
+      if (profileLoading || profileOpsRef.current > 0) {
+        setImageError(t("sendImage.profileBusy"));
+      }
+      return;
+    }
     const extensionOk = /\.(png|jpe?g|gif)$/i.test(file.name);
     const typeOk = ["image/png", "image/jpeg", "image/gif"].includes(file.type);
     if (!extensionOk && !typeOk) {
@@ -492,6 +541,7 @@ export default function Dashboard() {
     imageLoadTokenRef.current = token;
     const uploadToken = imageUploadTokenRef.current + 1;
     imageUploadTokenRef.current = uploadToken;
+    imageBusyRef.current = true;
     setImageBusy(true);
     setImageError(null);
     try {
@@ -521,7 +571,7 @@ export default function Dashboard() {
         }
         return;
       }
-      // 上传期间切换了 profile 时，不把旧 profile 的结果写回当前表单。
+      // 若上传期间预览代次意外失效，不把旧结果写回当前表单。
       if (imageLoadTokenRef.current !== token) return;
       // 文件已落盘后立即同步 imageFile；预览生成失败不能把保存结果判为失败。
       setImageFile(saved.path);
@@ -545,12 +595,15 @@ export default function Dashboard() {
     } finally {
       // busy 按上传代次释放：旧上传结束不能清掉新上传（或切换 profile 后
       // 新发起上传）的忙碌态。
-      if (imageUploadTokenRef.current === uploadToken) setImageBusy(false);
+      if (imageUploadTokenRef.current === uploadToken) {
+        imageBusyRef.current = false;
+        setImageBusy(false);
+      }
     }
   }
 
   function removeImage() {
-    if (running || imageBusy) return;
+    if (imageUploadDisabled || imageBusyRef.current || profileOpsRef.current > 0) return;
     resetImagePreview();
     // 这里只解除当前 profile 对图片的引用；旧文件会在下次上传时被清理。
     setImageFile("");
@@ -580,6 +633,7 @@ export default function Dashboard() {
   let imageStatusMessage = "";
   if (imageBusy) imageStatusMessage = t("sendImage.uploading");
   else if (imageError) imageStatusMessage = imageError;
+  else if (profileLoading) imageStatusMessage = t("sendImage.profileBusy");
   else if (imageEnabled && !imageFile) imageStatusMessage = t("sendImage.needUploadHint");
 
   return (
@@ -638,8 +692,14 @@ export default function Dashboard() {
                 <select
                   className="field-select"
                   value={profileName}
-                  disabled={imageBusy}
-                  title={imageBusy ? t("sendImage.switchBlocked") : undefined}
+                  disabled={profileControlsDisabled}
+                  title={
+                    imageBusy
+                      ? t("sendImage.switchBlocked")
+                      : profileLoading
+                        ? t("sendImage.profileBusy")
+                        : undefined
+                  }
                   onChange={(event) => {
                     const next = event.target.value;
                     setProfileName(next);
@@ -660,8 +720,14 @@ export default function Dashboard() {
                 <input
                   className="field-input"
                   value={profileName}
-                  disabled={imageBusy}
-                  title={imageBusy ? t("sendImage.switchBlocked") : undefined}
+                  disabled={profileControlsDisabled}
+                  title={
+                    imageBusy
+                      ? t("sendImage.switchBlocked")
+                      : profileLoading
+                        ? t("sendImage.profileBusy")
+                        : undefined
+                  }
                   onChange={(e) => setProfileName(e.target.value)}
                   placeholder="gui-default"
                 />
@@ -802,8 +868,7 @@ export default function Dashboard() {
               onDragOver={(e) => {
                 e.preventDefault();
                 if (
-                  !running &&
-                  !imageBusy &&
+                  !imageUploadDisabled &&
                   Array.from(e.dataTransfer.types).includes("Files")
                 ) {
                   setImageDragging(true);
@@ -826,7 +891,7 @@ export default function Dashboard() {
                     type="button"
                     className="send-image-thumb-btn"
                     onClick={openImagePicker}
-                    disabled={running || imageBusy}
+                    disabled={imageUploadDisabled}
                     aria-label={t("sendImage.replace")}
                   >
                     <img src={imagePreview.dataUrl} alt={imagePreview.name} />
@@ -840,7 +905,7 @@ export default function Dashboard() {
                         type="button"
                         className="send-image-mini-btn"
                         onClick={openImagePicker}
-                        disabled={running || imageBusy}
+                        disabled={imageUploadDisabled}
                       >
                         {t("sendImage.replace")}
                       </button>
@@ -848,7 +913,7 @@ export default function Dashboard() {
                         type="button"
                         className="send-image-mini-btn danger"
                         onClick={removeImage}
-                        disabled={running || imageBusy}
+                        disabled={imageUploadDisabled}
                       >
                         {t("sendImage.remove")}
                       </button>
@@ -861,7 +926,7 @@ export default function Dashboard() {
                   type="button"
                   className="send-image-upload"
                   onClick={openImagePicker}
-                  disabled={running || imageBusy}
+                  disabled={imageUploadDisabled}
                 >
                   <span className="send-image-upload-glyph" aria-hidden="true">↑</span>
                   <span>
@@ -886,7 +951,7 @@ export default function Dashboard() {
                 <input
                   type="checkbox"
                   checked={imageEnabled}
-                  disabled={running || imageBusy}
+                  disabled={imageUploadDisabled}
                   onChange={(e) => {
                     setImageEnabled(e.target.checked);
                   }}
@@ -974,9 +1039,9 @@ export default function Dashboard() {
           </Panel>
 
           <div className="flex flex-wrap items-center gap-3">
-            <button className="btn-primary" onClick={startRun} disabled={running || busy || imageBusy}>{t("button.start")}</button>
+            <button className="btn-primary" onClick={startRun} disabled={running || busy || imageBusy || profileLoading}>{t("button.start")}</button>
             <button className="btn-secondary" onClick={stopRun} disabled={!running || busy}>{t("button.stop")}</button>
-            <button className="btn-secondary" onClick={saveConfig} disabled={busy || imageBusy}>{t("button.saveProfile")}</button>
+            <button className="btn-secondary" onClick={saveConfig} disabled={busy || imageBusy || profileLoading}>{t("button.saveProfile")}</button>
             {message && <span className="message-line">{message}</span>}
           </div>
         </section>
