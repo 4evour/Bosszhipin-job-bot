@@ -107,6 +107,23 @@
 - nodriver 和浏览器自动化相关依赖。
 - `standalone` extra 不应重新引入旧 AI/RAG 依赖。
 
+## macOS 双架构（ARM64 / Intel x64）
+
+- 两种架构都在各自的原生 GitHub Actions runner 上构建并冒烟：arm64 用
+  `macos-15`（PR）/ `macos-26`（tag），x64 用 `macos-15-intel`（PR）/
+  `macos-26-intel`（tag），不做 Universal binary。嵌入式 Python、依赖
+  wheel、Chromium 和 PyTauri binary 都是按架构产出的，原生构建才能被原生
+  冒烟真正验证。
+- 内置 Chromium 固定同一个修订号（`1774525`）：arm64 取 `Mac_Arm/`，x64 取
+  `Mac/`，两边各自在 `scripts/package_macos_preview.sh` 固定 SHA-256；
+  解包后再用 `lipo -verify_arch "$(uname -m)"` 确认架构。
+- Intel 版最低要求 macOS 13（Ventura）：x64 Chromium 快照的最低系统版本是
+  13.0，源码模式的 `pytauri-wheel` x86_64 wheel 也要求 macOS 13+。
+- 产物命名带架构：预览版 `...-macOS-arm64-*.dmg` / `...-macOS-x64-*.dmg`；
+  正式 Release 由 Tauri 生成 `*_aarch64.dmg` / `*_x64.dmg`。
+- `tests/test_macos_packaging.py` 守卫 runner 矩阵、Chromium 校验值和用户
+  文档口径，避免以后又退回 arm64-only。
+
 ## 后果
 
 - `src-tauri/**` 变更由 `.github/workflows/rust.yml` 的 `cargo check` 兜底
