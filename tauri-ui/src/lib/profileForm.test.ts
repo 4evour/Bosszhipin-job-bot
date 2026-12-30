@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { buildProfileData, toggleCsvValue } from "./profileForm";
+import { buildProfileData, resolveProfileName, toggleCsvValue } from "./profileForm";
+
+describe("resolveProfileName", () => {
+  it("trims a non-empty profile name", () => {
+    expect(resolveProfileName("  backend-intern  ")).toBe("backend-intern");
+  });
+
+  it("falls back to the default profile name when blank", () => {
+    expect(resolveProfileName("   ")).toBe("gui-default");
+  });
+});
 
 describe("buildProfileData", () => {
   it("converts GUI form values to profile YAML data", () => {

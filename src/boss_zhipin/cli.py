@@ -162,7 +162,8 @@ def apply_profile_to_env(
             # 仅图片模式不发送固定招呼语，可以没有招呼语文件。
             os.environ.pop("BOSS_FIXED_GREETING", None)
         elif greeting_path is None:
-            _report_config_error(f"找不到招呼语文件：{greeting_candidates[0]}")
+            tried = "、".join(str(item) for item in greeting_candidates)
+            _report_config_error(f"找不到招呼语文件：{tried}")
             sys.exit(1)
         else:
             os.environ["BOSS_FIXED_GREETING"] = _read_profile_greeting(

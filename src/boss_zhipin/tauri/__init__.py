@@ -47,6 +47,7 @@ from pytauri.webview import WebviewWindow
 
 from boss_zhipin.gui import log_bridge, runner
 from boss_zhipin.gui.events import ProgressEvent
+from boss_zhipin.gui.profile_io import MAX_SEND_IMAGE_BYTES
 
 SRC_TAURI_DIR = Path(__file__).parent.absolute()
 BOSS_DEV = environ.get("BOSS_TAURI_DEV") == "1"
@@ -301,7 +302,9 @@ async def save_greeting(body: _SaveGreetingBody) -> dict[str, str]:
     )
 
 
-_MAX_SEND_IMAGE_BASE64_CHARS = ((10 * 1024 * 1024 + 2) // 3) * 4 + 32
+# 与 profile_io 的大小上限保持单一来源；末尾 +32 给 data URL 前缀/空白留余量，
+# 实际解码后仍由 _decode_image_base64 做严格校验。
+_MAX_SEND_IMAGE_BASE64_CHARS = ((MAX_SEND_IMAGE_BYTES + 2) // 3) * 4 + 32
 
 
 class _SaveSendImageBody(_CamelModel):
