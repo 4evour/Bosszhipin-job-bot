@@ -130,6 +130,7 @@ export default function Dashboard() {
   const logRef = useRef<HTMLPreElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const imageLoadTokenRef = useRef(0);
+  const imageUploadTokenRef = useRef(0);
   const imageOnly = imageEnabled && imageSendMode === "image_only";
   const greetingSkipped = imageOnly && mode !== "scan";
   const imageTargetProfile = profileName.trim() || DEFAULT_PROFILE_NAME;
@@ -211,7 +212,6 @@ export default function Dashboard() {
     try {
       const profile = await ipc.getProfile(name);
       hydrateFromProfile(profile);
-      await hydrateImage(profile.data);
     } catch (err) {
       setMessage(t("message.profileLoadFailed", { error: String(err) }));
     }
@@ -281,6 +281,9 @@ export default function Dashboard() {
     setImageFile(asString(send.image_file, ""));
     // 允许保留已上传图片但关闭发送（image_mode=off）；重新勾选后无需重传。
     resetImagePreview();
+    // 预览加载属于 profile 回填的一部分：任何调用方都不会只拿到 imageFile
+    // 却遗漏 trigger，避免预览永久为空而阻断启动。
+    void hydrateImage(data);
     setRule({
       requiredKeywords: joinKeywords(required.keywords, rule.requiredKeywords),
       anyKeywords: joinKeywords(any.keywords, rule.anyKeywords),
@@ -474,24 +477,30 @@ export default function Dashboard() {
     const profile = imageTargetProfile;
     const token = imageLoadTokenRef.current + 1;
     imageLoadTokenRef.current = token;
+    const uploadToken = imageUploadTokenRef.current + 1;
+    imageUploadTokenRef.current = uploadToken;
     setImageBusy(true);
     setImageError(null);
     try {
       let dataUrl = "";
+      let base64 = "";
       try {
         dataUrl = await readFileAsDataUrl(file);
-      } catch {
-        setImageError(t("sendImage.error.read"));
-        return;
-      }
-      let saved: SendImageInfo;
-      try {
         const marker = "base64,";
         const markerIndex = dataUrl.indexOf(marker);
-        const base64 = markerIndex >= 0 ? dataUrl.slice(markerIndex + marker.length) : "";
+        base64 = markerIndex >= 0 ? dataUrl.slice(markerIndex + marker.length) : "";
         if (!dataUrl.startsWith("data:image/") || !base64) {
           throw new Error("图片数据格式无效");
         }
+      } catch {
+        if (imageLoadTokenRef.current === token) {
+          setImageError(t("sendImage.error.read"));
+        }
+        return;
+      }
+      if (imageLoadTokenRef.current !== token) return;
+      let saved: SendImageInfo;
+      try {
         saved = await ipc.saveSendImage(profile, file.name, base64);
       } catch (err) {
         if (imageLoadTokenRef.current === token) {
@@ -521,7 +530,9 @@ export default function Dashboard() {
         height: dimensions.height,
       });
     } finally {
-      setImageBusy(false);
+      // busy 按上传代次释放：旧上传结束不能清掉新上传（或切换 profile 后
+      // 新发起上传）的忙碌态。
+      if (imageUploadTokenRef.current === uploadToken) setImageBusy(false);
     }
   }
 
@@ -555,7 +566,7 @@ export default function Dashboard() {
 
   let imageStatusMessage = "";
   if (imageBusy) imageStatusMessage = t("sendImage.uploading");
-  else if (imageEnabled && imageError) imageStatusMessage = imageError;
+  else if (imageError) imageStatusMessage = imageError;
   else if (imageEnabled && !imageFile) imageStatusMessage = t("sendImage.needUploadHint");
 
   return (
@@ -846,7 +857,7 @@ export default function Dashboard() {
             </div>
             {imageStatusMessage && (
               <p
-                className={imageEnabled && imageError ? "send-image-error" : "send-image-note"}
+                className={imageError ? "send-image-error" : "send-image-note"}
                 role="status"
                 aria-live="polite"
               >

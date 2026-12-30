@@ -110,7 +110,16 @@ def _jpeg_has_eoi(handle, size: int) -> bool:
 
 
 def _gif_has_trailer(handle, size: int) -> bool:
-    handle.seek(max(0, size - 4096))
+    # 头部 6 字节 + 逻辑屏幕描述符 7 字节必须存在，且宽高不能为 0。
+    handle.seek(6)
+    descriptor = handle.read(7)
+    if len(descriptor) < 7:
+        return False
+    width = int.from_bytes(descriptor[0:2], "little")
+    height = int.from_bytes(descriptor[2:4], "little")
+    if width == 0 or height == 0:
+        return False
+    handle.seek(max(13, size - 4096))
     tail = handle.read(4096)
     return tail.rstrip(b"\x00 \t\r\n").endswith(b";")
 
@@ -816,6 +825,12 @@ async def send_response_and_go_back(
     图片发送失败时抛出带“固定招呼语已发送 / 未发送固定招呼语”上下文的错误，
     让主循环停止并把半成功状态暴露在日志和错误事件里。
     """
+    if greeting_already_sent:
+        # “已由 BOSS 发出”与“本次还要再发”语义互斥，入口处直接收敛，防止
+        # 调用方漏传 send_greeting=False 时把固定招呼语重复发给同一招聘者。
+        send_greeting = False
+    if send_greeting and not str(response or "").strip():
+        raise RuntimeError("固定招呼语为空，拒绝发送空消息")
     greeting_sent = greeting_already_sent
     if send_greeting:
         await finding_jobs.send_chat_message(response)
@@ -834,7 +849,7 @@ async def send_response_and_go_back(
 
 
 async def click_contact_and_send_response(
-    response: str = "",
+    response: str,
     *,
     image_path: str | None = None,
     send_greeting: bool = True,

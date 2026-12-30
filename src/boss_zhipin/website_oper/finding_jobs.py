@@ -1224,6 +1224,8 @@ async def _read_self_chat_image_state(
     timeout: float = 5.0,
 ) -> tuple[int | None, int | None]:
     result = await _safe_evaluate(_SELF_CHAT_IMAGE_COUNT_JS, timeout=timeout)
+    if not isinstance(result, dict):
+        return None, None
     if "count" not in result:
         # _safe_evaluate 在 evaluate 超时/异常时返回空 dict；不能把这种情况
         # 当成“0 张图片”，否则轮询会误判为超时。
@@ -1298,14 +1300,17 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
         current, current_total = await _read_self_chat_image_state(
             timeout=min(5.0, remaining)
         )
-        if current is None:
-            continue
-        if current_total == 0:
+        if current is None or current_total == 0:
             # 页面未渲染完成或聊天消息选择器失效时，count/total 会同时为 0。
             # 短暂等待重试；持续读不到任何消息项时给出明确原因，避免把
             # DOM 问题伪装成 30 秒上传超时。
             zero_message_polls += 1
             if zero_message_polls >= 10:
+                if current is None:
+                    raise RuntimeError(
+                        "无法读取聊天消息状态（页面未响应或 BOSS 聊天 DOM 可能已改版），"
+                        "无法确认图片是否已发送"
+                    )
                 raise RuntimeError(
                     "未检测到聊天消息列表（.message-item）：页面可能未加载完成，"
                     "或 BOSS 聊天 DOM 已改版，无法确认图片是否已发送"

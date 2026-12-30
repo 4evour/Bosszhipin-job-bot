@@ -1289,6 +1289,51 @@ def test_send_response_image_failure_reports_partial_greeting(monkeypatch, tmp_p
     asyncio.run(scenario())
 
 
+def test_send_response_guards_empty_greeting_and_already_sent_flag(
+    monkeypatch, tmp_path
+):
+    async def scenario():
+        calls: list[str] = []
+        image = _write_test_image(tmp_path)
+
+        async def send_text(text: str):
+            calls.append("text")
+
+        async def send_image(path: str):
+            calls.append("image")
+
+        async def noop(*args, **kwargs):
+            return None
+
+        async def return_to_list(*args, **kwargs):
+            return True
+
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_message", send_text)
+        monkeypatch.setattr(write_response.finding_jobs, "send_chat_image", send_image)
+        monkeypatch.setattr(write_response.finding_jobs, "click_send_resume", noop)
+        monkeypatch.setattr(
+            write_response.finding_jobs, "return_to_job_list", return_to_list
+        )
+        monkeypatch.setattr(write_response.asyncio, "sleep", noop)
+
+        with pytest.raises(RuntimeError, match="固定招呼语为空"):
+            await write_response.send_response_and_go_back(
+                "   ", image_path=str(image)
+            )
+        assert calls == []
+
+        # 即使调用方漏传 send_greeting=False，已由 BOSS 发出的招呼语也不会重发。
+        await write_response.send_response_and_go_back(
+            "hello",
+            image_path=str(image),
+            send_greeting=True,
+            greeting_already_sent=True,
+        )
+        assert calls == ["image"]
+
+    asyncio.run(scenario())
+
+
 def test_run_rejects_missing_image_file_before_opening_browser(monkeypatch, tmp_path):
     async def scenario():
         async def fail_open(*args, **kwargs):
@@ -1486,9 +1531,15 @@ def test_resolve_send_image_accepts_valid_trailing_data_and_rejects_truncation(
         b"\xff\xd8\xff\xe0" + b"\x00" * 32 + b"\xff\xd9" + b"trailing-data" * 8
     )
     gif = tmp_path / "with-padding.gif"
-    gif.write_bytes(b"GIF89a" + b"\x00" * 24 + b";" + b"\x00" * 12)
+    gif.write_bytes(
+        b"GIF89a" + b"\x01\x00\x01\x00\x80\x00\x00" + b"\x00" * 8 + b";" + b"\x00" * 12
+    )
     truncated = tmp_path / "truncated.png"
     truncated.write_bytes(_png_bytes()[:-8])
+    fake_gif = tmp_path / "zero-dimensions.gif"
+    fake_gif.write_bytes(
+        b"GIF89a" + b"\x00" * 7 + b"\x00" * 8 + b";" + b"\x00" * 8
+    )
 
     monkeypatch.setenv("BOSS_SEND_IMAGE_MODE", "with_greeting")
     for path in (png, jpeg, gif):
@@ -1496,6 +1547,9 @@ def test_resolve_send_image_accepts_valid_trailing_data_and_rejects_truncation(
         assert write_response._resolve_send_image("with_greeting") == str(path.resolve())
 
     monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(truncated))
+    with pytest.raises(RuntimeError, match="不是有效的 PNG/JPG/GIF"):
+        write_response._resolve_send_image("with_greeting")
+    monkeypatch.setenv("BOSS_SEND_IMAGE_FILE", str(fake_gif))
     with pytest.raises(RuntimeError, match="不是有效的 PNG/JPG/GIF"):
         write_response._resolve_send_image("with_greeting")
 

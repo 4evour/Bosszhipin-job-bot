@@ -137,8 +137,8 @@ def save_send_image(
     """保存用户为当前 profile 上传的固定发送图片。
 
     每个 profile 只保留一张图：写入前清空该 profile 的图片目录。返回的
-    ``path`` 写入 profile 的 ``send.image_file``，相对路径以当前工作目录
-    （repo 根目录 / standalone 数据目录）为基准。
+    返回的绝对 ``path`` 写入 profile 的 ``send.image_file``；``images_dir``
+    的相对路径按当前工作目录（repo 根目录 / standalone 数据目录）解析。
     """
     _validate_profile_name(profile)
     raw = _decode_image_base64(data_base64)
@@ -188,7 +188,7 @@ def get_send_image(
     resolved = (
         candidate.resolve()
         if candidate.is_absolute()
-        else (Path.cwd() / candidate).resolve()
+        else (root.parent / candidate).resolve()
     )
     if not resolved.is_relative_to(root):
         raise ValueError(

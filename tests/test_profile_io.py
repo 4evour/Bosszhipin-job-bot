@@ -212,6 +212,12 @@ def test_get_send_image_explains_path_from_other_workdir(tmp_path, monkeypatch):
     preview = get_send_image(saved["path"], images_dir=first / "send_images")
     assert preview["name"] == "resume.png"
 
+    # 相对路径按 images_dir 的父目录解析，不依赖当前 cwd。
+    relative_preview = get_send_image(
+        "send_images/gui-default/resume.png", images_dir=first / "send_images"
+    )
+    assert relative_preview["name"] == "resume.png"
+
 
 def test_get_send_image_reads_data_url_prefix_sent_by_browser(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
