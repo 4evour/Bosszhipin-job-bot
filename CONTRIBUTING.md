@@ -2,46 +2,41 @@
 
 欢迎给本项目提 issue / PR。这份文档说清楚怎么帮忙、什么改动会被收、什么改动需要先讨论。
 
+先读 [README.md](README.md)（安装与使用）、[README_TECH.md](README_TECH.md)（技术栈与构建）和 [CLAUDE.md](CLAUDE.md)（项目红线与协作约定）。
+
 ## 怎么帮忙最有用
 
 | 能做什么 | 大概工作量 | 备注 |
 |---|---|---|
-| 跑一遍 README quick start，把卡住的地方提 issue | 半小时 | **最有价值**，新用户视角看不到的盲点最多 |
-| 报具体 bug + 复现步骤 | 几分钟到几小时 | 优先选 `bug` label 的 issue |
+| 跑一遍 README 的安装与首次运行步骤，把卡住的地方提 issue | 半小时 | **最有价值**，新用户视角看不到的盲点最多 |
+| 报具体 bug + 复现步骤 | 几分钟到几小时 | 优先选 `bug` label 的 issue；附日志时记得脱敏 |
 | 修文档错别字 / 不准确的描述 | 几分钟 | 直接发 PR 即可 |
-| 给某个模块补单测 | 1-2 小时 | `tests/` 目录下选一个还没覆盖的函数 |
-| 把硬编码 BOSS 选择器换成更稳的 | 几小时 | 需要本地跑通 dry-run 验证 |
-| 加新 provider 支持（如 Kimi / 通义 / ...） | 半天 | 参考 [`models/llm.py`](models/llm.py) 里 PROVIDERS 字典的扩展方式 |
-| Electron / Web UI | 一周起步 | 先发 issue 讨论方向，别直接动 |
-| 多账号 / 简历附件 / 投递历史持久化 | 一周起步 | 先发 issue 讨论 |
+| 给核心模块补单测 | 1-2 小时 | `tests/` 下选一个还没覆盖的函数；新公开函数至少补 happy-path 和 1 个边界 |
+| 改进浏览器自动化 / 页面选择器 | 几小时 | 需要真实浏览器跑通 Dry-run，不能只看 mock |
+| 改进 GUI / Tauri 交互 | 几小时到一周 | 改动大或涉及交互方向时先开 issue 讨论 |
+| 新功能 / 架构调整 | 视范围 | 先开 issue，等维护者确认方向再动手 |
 
-## 工作流
+## 开工前
+
+需要 Python >= 3.11、[uv](https://docs.astral.sh/uv/)；改前端或从源码启动 GUI 还需要 Node.js 和 pnpm。CI 使用 Python 3.13、Node 24 / pnpm 10；浏览器自动化使用 Chrome 或 Edge。
 
 ```bash
-# 1. fork + clone
-git clone https://github.com/<你的用户名>/BossZhiPin_Job_Search.git
-cd BossZhiPin_Job_Search
+# 1. fork 后 clone 自己的仓库，或直接为当前仓库提分支
+git clone https://github.com/4evour/Bosszhipin-job-bot.git
+cd Bosszhipin-job-bot
 
-# 2. 装依赖
-uv sync
+# 2. 安装依赖（改前端时再装并构建前端）
+uv sync --python 3.13
+pnpm --dir tauri-ui install --frozen-lockfile
 
-# 3. 起独立分支（多会话并行时用独立 worktree，见下方“多会话 / 并行开发”）
-git checkout -b fix/some-bug      # bug 修复
-git checkout -b feat/new-provider # 新功能
-git checkout -b docs/wiki-typo    # 文档
+# 3. 起独立分支
+git switch -c fix/browser-selector
 
-# 4. 写改动
-vim ...
-
-# 5. 跑测试
+# 4. 写改动并验证（具体命令见下方「测试要求」）
 uv run pytest tests/ -v
-# 改了浏览器自动化代码的话还要本地 DRY_RUN 跑一遍主流程
-DRY_RUN=1 uv run main.py
-
-# 6. push + 开 PR
-git push origin <分支名>
-gh pr create
 ```
+
+同时开多个会话 / 多个任务时，不要共用目录切分支，见下方「多会话 / 并行开发」。
 
 ## 分支命名
 
@@ -53,15 +48,13 @@ gh pr create
 
 ## 多会话 / 并行开发
 
-同一台机器同时开多个会话（人或 AI）开发不同任务时，**不要共用一个工作目录切分支**：所有会话
-共享同一个检出，`git checkout` 会互相影响，未提交改动也会混在一起。每个任务使用独立 worktree
-（独立目录 + 独立分支）：
+同一台机器同时开多个会话（人或 AI）开发不同任务时，**不要共用一个工作目录切分支**：所有会话共享同一个检出，`git checkout` / `git switch` 会互相影响，未提交改动也会混在一起。每个任务使用独立 worktree（独立目录 + 独立分支）：
 
 ```bash
 # 在仓库根目录执行；<task> 用分支名里的简短描述
 git worktree add -b feat/<task> .agents/worktrees/<task> main
 cd .agents/worktrees/<task>
-uv sync   # 新 worktree 不含 .venv / .env / chrome_profile 等被忽略文件
+uv sync --python 3.13   # 新 worktree 不含 .venv / .env / chrome_profile 等被忽略文件
 
 # ... 开发、测试、提交 ...
 
@@ -69,13 +62,11 @@ uv sync   # 新 worktree 不含 .venv / .env / chrome_profile 等被忽略文件
 git worktree remove .agents/worktrees/<task>
 ```
 
-- 只在自己的 worktree 里改文件；不要切主工作区的分支，不要动其他 worktree，不要提交或清理
-  别人留在主工作区的未提交改动。
-- 分支命名沿用上面的约定；提交前在各自 worktree 跑 `uv run pytest tests/ -v`。
+- 只在自己的 worktree 里改文件；不要切主工作区的分支，不要动其他 worktree，不要提交或清理别人留在主工作区的未提交改动。
+- 带前端改动时在 worktree 内另跑 `pnpm --dir tauri-ui install --frozen-lockfile`。
 - 合并前先同步 `main`（`git fetch origin && git rebase origin/main`），在各自分支解决冲突。
 - 主工作区的 `main` 保持干净，只做集成；`.agents/worktrees/` 已被内部 `.gitignore` 忽略。
-- 使用 DSH Desktop 时，可在插件页启用官方「变更请求与工作树」，新建会话勾选「新建工作树」即可
-  自动创建 worktree 与分支（详见 [`CLAUDE.md`](CLAUDE.md)）。
+- 使用 DSH Desktop 时，可在插件页启用官方「变更请求与工作树」，新建会话勾选「新建工作树」即可自动创建 worktree 与分支（详见 [`CLAUDE.md`](CLAUDE.md)）。
 
 ## Commit 信息
 
@@ -89,14 +80,13 @@ Fix bug
 好的例子：
 
 ```
-卡在登录页是因为 BOSS 升级了 selector，把绝对 XPath 换成 contains-text
+登录页选择器失效：BOSS 改版后结构化 XPath 不再匹配，改用可见文本匹配
 
-之前用的是 //*[@id='header']/div[1]/div[3]/div/a 这种结构化 XPath，
-2026-04 BOSS 改版后 header 嵌套深度变了，断了。换成 PARTIAL_LINK_TEXT 兜底。
+之前定位登录入口用的是按 DOM 层级写死的 XPath，页面嵌套一变就断。
+现在按可见文案匹配并保留原有等待与重试逻辑。
 ```
 
-每个 commit 限定在一件事 —— review 难度跟 diff size 是平方关系，把 5 件事
-打成 5 个 commit 比堆一个大 commit 容易看得多。
+每个 commit 限定在一件事 —— review 难度跟 diff size 是平方关系，把 5 件事打成 5 个 commit 比堆一个大 commit 容易看得多。不要使用带 AI 协作者署名的 `Co-Authored-By` trailer。
 
 ## PR 描述
 
@@ -107,70 +97,89 @@ Fix bug
 （issue 链接 / 一句话描述）
 
 ## 怎么改的
-（关键设计决策）
+（关键设计决策、影响范围）
 
 ## 测试
-- [ ] uv run pytest 全过
-- [ ] DRY_RUN 跑一遍至少能进入 letter 生成
-- [ ] 改 prompt 的话粘一段生成的招呼语示例
+- [ ] uv run pytest tests/ -v
+- [ ] 改了前端时运行 pnpm --dir tauri-ui test 和 pnpm --dir tauri-ui build
+- [ ] 改了浏览器自动化时，在真实浏览器里跑过 DRY_RUN 并说明结果
+- [ ] 改了 GUI 时附上脱敏前后的截图
 ```
 
 ## 安全红线
 
-**永远不要提交这些文件**（已经在 `.gitignore` 但提醒一下）：
+**永远不要提交这些文件**（相关路径已在 `.gitignore`，但提醒一下）：
 
-- `.env` —— 含 API key
-- `assistant.json` —— 含 OpenAI assistant id
-- `chrome_profile/` —— 含登录 cookie
-- `vectorstores/` —— 含简历向量化结果
-- `logs/` —— 含真实的 JD 和招呼语
+- `.env` —— 本机运行配置，可能含姓名、个人招呼语等
+- 含个人求职条件或招呼语的 profile —— 仓库只保留脱敏示例
+- `chrome_profile/`、`chrome_profile-*/` —— 含 BOSS 登录 cookie
+- `logs/` —— 含真实岗位、招呼语和发送记录
+- `send_images/` —— 含个人上传的图片
 - `resume/*.pdf` —— 含个人简历
 
-如果不小心提交了 API key：**立刻去对应平台 revoke 那把 key 重发**，然后用
-`git filter-repo` / `git filter-branch` 清历史 + 强推。
+发 issue、PR 或截图前先脱敏：不要贴出 cookie、姓名、联系方式、真实招呼语或其他个人求职信息。CI 的 `no-leak` job 会检查常见敏感路径是否被 Git 跟踪。
+
+如果不小心把登录态、个人资料等敏感内容推到了远端：先撤下内容并清理 Git 历史，再让相关登录会话失效；不要只追加一个“删除文件”的 commit 就当作处理完成。
 
 ## 代码风格
 
-- Python `>=3.11`，用 type hint
-- 模块顶部用 docstring 写 **为什么需要这个文件**，函数 docstring 写
-  **调用约定 + 边界 case**，不要写"What this function does"那种 ChatGPT 八股
-- 注释解释 **为什么这么写**，不解释 **这行干了什么** —— 后者看代码就懂
-- 业务路径用 `logging.getLogger(__name__)`，不要散落 `print()`
-- 异常处理：要么处理完整（log + 兜底返回），要么 raise 给上层，不要写
-  `except Exception: pass`
-- 中文 / 英文 mix 没关系，但同一个模块内尽量保持一致
+- Python `>=3.11`，使用 type hint；变量名、函数名用英文，注释和文档可以用中文。
+- 模块顶部 docstring 写 **为什么需要这个文件**；函数 docstring 写调用约定和边界情况，别写空泛的复述。
+- 注释解释 **为什么这么写**，不逐行复述代码在做什么。
+- 业务路径统一用 `logging.getLogger(__name__)`，不要散落 `print()`。
+- 异常处理要么处理完整（log + 兜底返回），要么交给上层，不要写 `except Exception: pass`。
+- 不做提高发送频率、绕过风控或平台验证的改动；本项目是个人求职辅助工具，不是高频自动化工具。
+- 前端代码在 `tauri-ui/`；与后端交互通过 `src/boss_zhipin/tauri/__init__.py` 的 IPC 合约，改接口时同步更新 `tauri-ui/src/lib/ipc.ts` 和测试。
 
 ## 测试要求
 
-- 新增公开函数：至少一个 happy-path 测试
-- 修 bug：先写一个能复现 bug 的测试，再让它过
-- `audit.py` / `utils/retry.py` / `audit/telemetry.py` 这类纯逻辑模块覆盖率应 ≥80%
-- 浏览器自动化（`finding_jobs.py`）和真 LLM 调用属于 integration test，**不要 mock**
-  去硬测，验证靠手动 `DRY_RUN`
+- 新增公开函数：至少补 happy-path + 1 个边界 case。
+- 修 bug：先补一个能复现问题的测试，再让它通过。
+- `src/boss_zhipin/config/`、`audit/`、`utils/retry.py`、`gui/profile_io.py` 等纯逻辑模块应保持充分覆盖。
+- 浏览器自动化（`website_oper/finding_jobs.py`、`write_response.py`）的端到端验证靠真实浏览器的 Dry-run，**不要 mock 出一份“通过”的端到端结果**。为隔离逻辑写的单元测试可以做，但不能替代真实运行。
+- 前端改动运行 `pnpm --dir tauri-ui test` 和 `pnpm --dir tauri-ui build`。
+- 新增或删除核心模块时，同步更新 `.github/workflows/ci.yml` 里的 Smoke import check 列表。
+
+常用命令：
+
+```bash
+uv run pytest tests/ -v
+pnpm --dir tauri-ui test
+pnpm --dir tauri-ui build
+```
+
+改浏览器自动化后，按 README 的 CLI 说明准备好 profile 和 `.env`，再在真实浏览器里跑一遍（至少能进入扫描/识别岗位的流程），不要用 mock 结果冒充真实验证：
+
+```bash
+DRY_RUN=1 uv run main.py --profile backend-intern
+```
 
 ## CI 通过条件
 
-PR 合并前必须满足：
+PR 合并前，至少保证：
 
 - [ ] `uv run pytest tests/ -v` 全过
-- [ ] Smoke import check 全过（即所有核心模块能正常 import）
-- [ ] `no-leak` job 通过（没有把敏感产物提进来）
+- [ ] 前端改动通过 `pnpm --dir tauri-ui test` 和 `pnpm --dir tauri-ui build`
+- [ ] Smoke import check 通过（新增核心模块时更新清单）
+- [ ] `no-leak` 通过（没有把敏感产物带进来）
+- [ ] 改了 `src-tauri/` 时，Rust workflow 的 `cargo check --lib` 通过
+- [ ] 改浏览器自动化时，提供真实浏览器的 Dry-run 验证说明
+
+目前 GitHub Actions 的 `CI` 自动跑 Python 测试、Smoke import 和 `no-leak`；`Rust (src-tauri)` 在相关路径改动时跑 `cargo check`。前端测试/构建和正式安装包流程需要按上面的命令本地验证；发版流程见 [README_TECH.md](README_TECH.md) 与 [Release workflow](.github/workflows/release.yml)。
 
 ## 跟 AI 协作（Claude / Copilot / Cursor）
 
 允许用 AI 写代码，但是：
 
-1. **代码合并前自己 review 一遍**。AI 经常把 `time.sleep(1)` 写成 `time.sleep(10)`
-   这种细节，自己不读就 push 等于把 review 工作丢给 maintainer。
-2. **AI 生成的注释/docstring 要瘦身**。"This function does X by calling Y" 这种
-   废话不要留。
-3. **不要把 Claude / Copilot 写进 commit 的 `Co-Authored-By` trailer** —— 这是
-   仓库 owner 的明确偏好，理由：commit history 应该是人的署名。
+1. **代码合并前自己 review 一遍**。AI 经常在边界条件、等待时间、错误处理上写出看似合理但实际不对的代码，不读就 push 等于把 review 工作丢给维护者。
+2. **AI 生成的注释/docstring 要瘦身**。“This function does X by calling Y”这类废话不要留。
+3. **不要把 AI 写成 commit 的 `Co-Authored-By` trailer** —— 仓库 owner 明确偏好 commit history 由人署名。
+4. **不要用 AI 批量生成没有验证过的测试或截图**；提交的测试必须真的能拦住回归。
 
 ## 维护者联系
 
-- GitHub issue：日常问题首选
-- @longsizhuo / @TinyAlmond：长期维护人
+- GitHub issue / PR：日常问题首选；提 issue 时附上复现步骤、系统版本和相关日志（务必脱敏）。
+- 涉及登录 cookie、个人资料等敏感信息时，不要公开发在 issue 里。
 
 ---
 

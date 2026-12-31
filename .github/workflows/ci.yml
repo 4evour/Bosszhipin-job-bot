@@ -54,6 +54,7 @@ jobs:
           uv run python -c "from boss_zhipin.website_oper.write_response import send_job_descriptions_to_chat, send_response_and_go_back"
           uv run python -c "from boss_zhipin.website_oper.browser_choice import select_browser"
           uv run python -c "from scripts.dump_boss_page import PROBE_JS, TARGET_URL, main"
+          uv run python -c "from scripts.release_metadata import collect_artifacts, main, render_release_notes"
           uv run python -c "from boss_zhipin.gui.events import ProgressEvent, EventKind, emit, set_emit_callback"
           uv run python -c "from boss_zhipin.gui.runner import start_run, stop_run, is_running, get_task, reset"
           uv run python -c "from boss_zhipin.gui.log_bridge import CallbackHandler, install, uninstall"

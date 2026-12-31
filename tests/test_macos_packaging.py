@@ -3,7 +3,7 @@
 macOS 产物没法在 Windows/Linux 本地构建，这里用静态检查锁住几个容易漂移的约定：
 - 预览脚本按宿主架构选择 Chromium 快照目录和固定 SHA-256；
 - 预览/发布 workflow 使用原生 Intel runner，并把 x64 产物纳入发布；
-- 用户文档不再声称不支持 Intel Mac。
+- 用户文档指向当前正式版的 Windows / macOS 安装包，不再使用已退役的预览版命名。
 """
 
 from __future__ import annotations
@@ -157,10 +157,17 @@ def test_release_workflow_builds_and_attaches_intel_mac():
     assert "dist/windows-x64/**" in files
 
 
-def test_docs_advertise_intel_mac_instead_of_excluding_it():
+def test_docs_point_to_current_release_installers_for_both_mac_architectures():
     zh = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     en = (REPO_ROOT / "README_EN.md").read_text(encoding="utf-8")
     assert "不支持 Intel" not in zh
-    assert "macOS-arm64" in zh and "macOS-x64" in zh
     assert "does not support Intel" not in en
-    assert "macOS-arm64" in en and "macOS-x64" in en
+    for docs in (zh, en):
+        assert "Intel" in docs
+        assert "BOSS.Zhipin.Helper_" in docs
+        assert "_aarch64.dmg" in docs
+        assert "_x64.dmg" in docs
+        assert "x64-setup.exe" in docs
+        assert "SHA256SUMS.txt" in docs
+        assert "macOS-arm64" not in docs
+        assert "macOS-x64" not in docs
