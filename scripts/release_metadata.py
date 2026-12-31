@@ -5,11 +5,16 @@ release workflow 把三个平台的安装包下载到 ``dist/<platform>/`` 后�
 draft Release 之前调用本脚本：
 
 - 扫描 ``dist/windows-x64``、``dist/macos-arm64``、``dist/macos-x64``，每个
-  目录必须恰好有一个安装包；缺失或重复都直接失败，避免把不完整的发布包
-  发出去。
+  目录（含 ``nsis/`` / ``dmg/`` 等嵌套子目录）必须恰好有一个安装包；缺失或
+  重复都直接失败，避免把不完整的发布包发出去。
 - 生成 ``dist/SHA256SUMS.txt``，供用户在安装前核对下载完整性。
 - 用 ``.github/release-notes-template.md`` 固定安装包说明的正文，填入当前
   版本、文件名、大小和校验值；末尾附上 GitHub 自动生成的变更说明。
+
+注意 GitHub Release 会把上传资产文件名里的空格替换成点（例如
+``BOSS Zhipin Helper_0.3.2_x64-setup.exe`` 在 Release 页面和
+``SHA256SUMS.txt`` 里是 ``BOSS.Zhipin.Helper_0.3.2_x64-setup.exe``），
+``ReleaseArtifact.name`` 返回的是这个可下载的资产名。
 
 只依赖 Python 标准库，release job 不需要额外安装 uv。
 """
@@ -46,7 +51,8 @@ class ReleaseArtifact:
 
     @property
     def name(self) -> str:
-        return self.path.name
+        """GitHub Release 里的资产名（上传时空格会被替换成点）。"""
+        return self.path.name.replace(" ", ".")
 
 
 def sha256_file(path: Path) -> str:
@@ -66,8 +72,11 @@ def collect_artifacts(dist_dir: Path) -> list[ReleaseArtifact]:
         directory = dist_dir / dirname
         if not directory.is_dir():
             raise ValueError(f"缺少 {dirname}/ 产物目录：{directory}")
+        # upload-artifact 以多条搜索路径的公共祖先为 artifact 根目录，
+        # 因此实际下载后是 windows-x64/nsis/*-setup.exe、macos-x64/dmg/*.dmg。
+        # 递归查找同一份校验同时兼容嵌套目录和旧的平铺目录。
         matches = sorted(
-            (item for item in directory.glob(pattern) if item.is_file()),
+            (item for item in directory.rglob(pattern) if item.is_file()),
             key=lambda item: item.name,
         )
         if not matches:

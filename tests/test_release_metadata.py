@@ -3,6 +3,9 @@
 守两类容易静默翻车的发布问题：
 - 三个平台的安装包缺一个 / 多一个时，必须在创建 draft 前失败；
 - Release 说明和 SHA256SUMS.txt 必须由固定模板 + 真实产物生成，不能再依赖手工补齐。
+
+真实 artifact 是嵌套在 ``nsis/`` / ``dmg/`` 下的，且 Tauri 产物名带空格；
+GitHub Release 资产名会把空格换成点。这两点都按 release 实测结构覆盖。
 """
 
 from __future__ import annotations
@@ -20,19 +23,31 @@ RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 RELEASE_TEMPLATE = REPO_ROOT / ".github" / "release-notes-template.md"
 
 ARTIFACTS = {
-    "windows-x64": ("BOSS.Zhipin.Helper_0.9.0_x64-setup.exe", b"windows-x64-installer"),
-    "macos-arm64": ("BOSS.Zhipin.Helper_0.9.0_aarch64.dmg", b"macos-arm64-disk-image"),
-    "macos-x64": ("BOSS.Zhipin.Helper_0.9.0_x64.dmg", b"macos-x64-disk-image"),
+    "windows-x64": (
+        "nsis/BOSS Zhipin Helper_0.9.0_x64-setup.exe",
+        "BOSS.Zhipin.Helper_0.9.0_x64-setup.exe",
+        b"windows-x64-installer",
+    ),
+    "macos-arm64": (
+        "dmg/BOSS Zhipin Helper_0.9.0_aarch64.dmg",
+        "BOSS.Zhipin.Helper_0.9.0_aarch64.dmg",
+        b"macos-arm64-disk-image",
+    ),
+    "macos-x64": (
+        "dmg/BOSS Zhipin Helper_0.9.0_x64.dmg",
+        "BOSS.Zhipin.Helper_0.9.0_x64.dmg",
+        b"macos-x64-disk-image",
+    ),
 }
 
 
 def _write_artifacts(root: Path) -> dict[str, bytes]:
     payloads: dict[str, bytes] = {}
-    for dirname, (filename, payload) in ARTIFACTS.items():
-        directory = root / dirname
-        directory.mkdir(parents=True)
-        (directory / filename).write_bytes(payload)
-        payloads[filename] = payload
+    for dirname, (relative_path, _asset_name, payload) in ARTIFACTS.items():
+        path = root / dirname / relative_path
+        path.parent.mkdir(parents=True)
+        path.write_bytes(payload)
+        payloads[relative_path] = payload
     return payloads
 
 
@@ -47,22 +62,24 @@ def test_collect_artifacts_hashes_and_orders_installers(tmp_path):
     artifacts = release_metadata.collect_artifacts(dist)
 
     assert [item.name for item in artifacts] == [
-        ARTIFACTS["windows-x64"][0],
-        ARTIFACTS["macos-arm64"][0],
-        ARTIFACTS["macos-x64"][0],
+        ARTIFACTS["windows-x64"][1],
+        ARTIFACTS["macos-arm64"][1],
+        ARTIFACTS["macos-x64"][1],
     ]
     for item in artifacts:
-        payload = ARTIFACTS[item.directory][1]
+        payload = ARTIFACTS[item.directory][2]
         assert item.size_bytes == len(payload)
         assert item.sha256 == hashlib.sha256(payload).hexdigest()
+        assert " " in item.path.name
+        assert " " not in item.name
 
 
 def test_missing_installer_fails_before_release(tmp_path):
     dist = tmp_path / "dist"
     for dirname in ("windows-x64", "macos-arm64"):
-        directory = dist / dirname
-        directory.mkdir(parents=True)
-        (directory / ARTIFACTS[dirname][0]).write_bytes(b"payload")
+        path = dist / dirname / ARTIFACTS[dirname][0]
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"payload")
 
     with pytest.raises(ValueError, match="macos-x64"):
         release_metadata.collect_artifacts(dist)
@@ -70,11 +87,24 @@ def test_missing_installer_fails_before_release(tmp_path):
 
 def test_duplicate_installers_fail_instead_of_picking_one(tmp_path):
     dist = _make_dist(tmp_path)
-    duplicate = dist / "macos-arm64" / "BOSS.Zhipin.Helper_0.9.1_aarch64.dmg"
+    duplicate = dist / "macos-arm64" / "dmg" / "BOSS Zhipin Helper_0.9.1_aarch64.dmg"
     duplicate.write_bytes(b"another image")
 
     with pytest.raises(ValueError, match="恰好有一个"):
         release_metadata.collect_artifacts(dist)
+
+
+def test_collect_artifacts_accepts_legacy_flat_layout(tmp_path):
+    """旧测试/手工下载的平铺目录仍兼容。"""
+    dist = tmp_path / "dist"
+    for dirname, (_relative, asset_name, payload) in ARTIFACTS.items():
+        directory = dist / dirname
+        directory.mkdir(parents=True)
+        (directory / asset_name).write_bytes(payload)
+
+    artifacts = release_metadata.collect_artifacts(dist)
+
+    assert [item.name for item in artifacts] == [ARTIFACTS[name][1] for name in ARTIFACTS]
 
 
 def test_render_release_notes_fills_template_and_keeps_generated_changes(tmp_path):
