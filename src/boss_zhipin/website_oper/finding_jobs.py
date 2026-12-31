@@ -1192,7 +1192,7 @@ async def send_chat_message(text: str) -> None:
     """把 text 打进 ``#chat-input``，优先点击发送按钮。"""
     chat = await _tab.select("#chat-input", timeout=10)
     if not chat:
-        raise RuntimeError("chat input (#chat-input) 未找到")
+        raise RuntimeError("发送消息失败：未找到聊天输入框（#chat-input），无法输入固定招呼语")
     await chat.send_keys(text)
     await asyncio.sleep(3)
     # BOSS 2026-08 改版后回车不再稳定触发发送，优先点击页面发送按钮。

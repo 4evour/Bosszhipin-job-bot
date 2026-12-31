@@ -931,7 +931,14 @@ async def click_contact_and_send_response(
     await finding_jobs.dismiss_greeting_dialog(timeout=5)
 
     if not await finding_jobs.wait_for_css("#chat-input", timeout=50):
-        raise RuntimeError("chat input (#chat-input) 未找到")
+        current_url = finding_jobs.get_current_url() or "未知"
+        log.error("进入聊天页超时（当前 URL=%s），未找到 #chat-input", current_url)
+        raise RuntimeError(
+            "进入聊天页失败：点击“立即沟通”后 50 秒内未出现聊天输入框"
+            f"（#chat-input）。当前页面：{current_url}。"
+            "请检查是否还有 BOSS 确认弹窗、验证码/登录失效，"
+            "或聊天窗是否打开在其它标签页；本次未确认招呼语是否已发出。"
+        )
     if image_path is None and send_greeting:
         # 保持旧调用形态，兼容只接收单个参数的调用方/测试替身。
         await send_response_and_go_back(response)

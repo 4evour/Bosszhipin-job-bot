@@ -633,6 +633,45 @@ def test_click_contact_uses_chat_input_when_no_confirmation(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_click_contact_reports_chat_timeout_with_context(monkeypatch):
+    async def scenario():
+        async def click_contact(xpath: str, timeout: float = 10):
+            return True
+
+        async def stay_on_page(timeout: float = 3):
+            return False
+
+        async def dismiss_dialog(timeout: float = 5):
+            return False
+
+        async def wait_for_chat(selector: str, timeout: float = 50):
+            return False
+
+        monkeypatch.setattr(write_response.finding_jobs, "click_by_xpath", click_contact)
+        monkeypatch.setattr(
+            write_response.finding_jobs, "click_stay_on_page_if_present", stay_on_page
+        )
+        monkeypatch.setattr(
+            write_response.finding_jobs, "dismiss_greeting_dialog", dismiss_dialog
+        )
+        monkeypatch.setattr(write_response.finding_jobs, "wait_for_css", wait_for_chat)
+        monkeypatch.setattr(
+            write_response.finding_jobs,
+            "get_current_url",
+            lambda: "https://www.zhipin.com/web/geek/job-recommend",
+        )
+
+        with pytest.raises(RuntimeError, match="进入聊天页失败") as exc:
+            await write_response.click_contact_and_send_response("hello")
+
+        message = str(exc.value)
+        assert "未出现聊天输入框" in message
+        assert "当前页面：https://www.zhipin.com/web/geek/job-recommend" in message
+        assert "未确认招呼语是否已发出" in message
+
+    asyncio.run(scenario())
+
+
 def test_send_response_raises_when_return_to_list_fails(monkeypatch):
     async def scenario():
         async def send_chat(text: str):
