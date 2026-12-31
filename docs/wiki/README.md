@@ -4,6 +4,7 @@
 
 - [架构总览](architecture.md) —— 数据流、模块边界、关键抽象
 - [常见故障排查](troubleshooting.md) —— Chrome 闪退 / 反爬触发 / 卡登录页 等
+- [错误码与日志阅读指南](errors.md) —— 运行事件、错误码、可能原因与建议操作
 - [FAQ](faq.md) —— 固定招呼语、岗位规则、运行模式相关的常见问题
 
 ## Architecture Decision Records (ADR)
