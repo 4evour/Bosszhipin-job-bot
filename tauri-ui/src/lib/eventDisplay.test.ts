@@ -141,4 +141,22 @@ describe("formatEventForDisplay", () => {
     expect(view.summary).toContain("upload timeout");
     expect(view.severity).toBe("warning");
   });
+
+  it("labels run-ending reasons instead of showing raw English states", () => {
+    const completed = formatEventForDisplay({
+      kind: "loop_ended",
+      ts_local: "2026-12-31 11:41:30",
+      payload: { reason: "completed" },
+    });
+    expect(completed.summary).toBe("结束原因：正常完成");
+    expect(completed.severity).toBe("info");
+
+    const failed = formatEventForDisplay({
+      kind: "loop_ended",
+      ts_local: "2026-12-31 11:41:30",
+      payload: { reason: "error" },
+    });
+    expect(failed.summary).toBe("结束原因：运行出错");
+    expect(failed.severity).toBe("error");
+  });
 });

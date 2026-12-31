@@ -106,6 +106,30 @@ def test_exception_emits_error_and_loop_ended():
     asyncio.run(scenario())
 
 
+def test_error_event_without_exception_ends_with_error_reason():
+    """主循环 catch 异常后 emit error 并正常返回时，不能显示 completed。"""
+
+    async def scenario():
+        events: list[gui_events.ProgressEvent] = []
+
+        async def loop_that_reports_error():
+            gui_events.emit("browser_started")
+            gui_events.emit(
+                "error",
+                stage="job_index=1",
+                message="RuntimeError: chat input (#chat-input) 未找到",
+            )
+            # 对应 write_response 主循环的 except 后 break + return
+
+        task = runner.start_run(loop_that_reports_error, on_event=events.append)
+        await task
+        kinds = [e.kind for e in events]
+        assert kinds == ["browser_started", "error", "loop_ended"]
+        assert events[-1].payload["reason"] == "error"
+
+    asyncio.run(scenario())
+
+
 def test_emit_helper_noop_when_no_callback():
     """CLI 模式（没有 set_emit_callback）emit 必须 no-op，不抛。"""
     gui_events.emit("browser_started")

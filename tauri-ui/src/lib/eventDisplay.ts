@@ -125,8 +125,16 @@ export function formatEventForDisplay(
     }
     case "feed_exhausted":
       return view(time, "列表已结束", `已处理到第 ${text(payload.total) || "-"} 个岗位`, payload, "info");
-    case "loop_ended":
-      return view(time, "运行结束", `结束原因：${text(payload.reason) || "-"}`, payload, "info");
+    case "loop_ended": {
+      const reasonLabel = reasonTitle(reason) || "-";
+      return view(
+        time,
+        "运行结束",
+        `结束原因：${reasonLabel}`,
+        payload,
+        reason === "error" ? "error" : "info",
+      );
+    }
     case "error":
       return view(time, "运行错误", message || "运行过程中发生错误", payload, "error");
     default:
@@ -145,6 +153,13 @@ function statusTitle(status: string): string {
   if (status === "blocked") return "招呼语被拦截";
   if (status === "failed") return "发送失败";
   return "招呼语处理完成";
+}
+
+function reasonTitle(reason: string): string {
+  if (reason === "completed") return "正常完成";
+  if (reason === "cancelled") return "已手动停止";
+  if (reason === "error") return "运行出错";
+  return reason;
 }
 
 function view(

@@ -34,12 +34,17 @@ def get_task() -> Optional[asyncio.Task]:
     return _task
 
 
-async def _wrap(coro: Awaitable[None]) -> None:
-    """业务 coroutine 外壳：catch 异常 + emit loop_ended + 清 callback。"""
+async def _wrap(coro: Awaitable[None], *, had_error: Callable[[], bool]) -> None:
+    """业务 coroutine 外壳：catch 异常 + emit loop_ended + 清 callback。
+
+    ``had_error`` 用来识别“主循环内部捕获异常并 emit('error') 后正常返回”
+    的情况——write_response 的循环就是这么处理的。如果不看这个标记，这里
+    会误把出错中止显示成 ``completed``。
+    """
     try:
         try:
             await coro
-            emit("loop_ended", reason="completed")
+            emit("loop_ended", reason="error" if had_error() else "completed")
         except asyncio.CancelledError:
             emit("loop_ended", reason="cancelled")
             raise  # 必须继续传，否则 Task 不会真正 cancelled
@@ -72,8 +77,20 @@ def start_run(
     global _task
     if is_running():
         raise RuntimeError("a run is already in progress")
-    set_emit_callback(on_event)
-    _task = asyncio.create_task(_wrap(coro_factory()))
+    error_seen = False
+
+    def track_error_events(event: ProgressEvent) -> None:
+        nonlocal error_seen
+        if event.kind == "error":
+            error_seen = True
+        if on_event is not None:
+            on_event(event)
+
+    if on_event is not None:
+        set_emit_callback(track_error_events)
+    else:
+        set_emit_callback(None)
+    _task = asyncio.create_task(_wrap(coro_factory(), had_error=lambda: error_seen))
     return _task
 
 
