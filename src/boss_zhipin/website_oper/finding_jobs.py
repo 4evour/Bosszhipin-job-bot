@@ -29,6 +29,7 @@ import urllib.request
 import nodriver as uc
 from nodriver import Config
 
+from boss_zhipin.errors import CodedError
 from boss_zhipin.website_oper.browser_choice import select_browser
 
 log = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ _BROWSER_START_ATTEMPTS = 2
 _BROWSER_RETRY_DELAY = 1.5
 _CDP_POLL_INTERVAL = 0.25
 _STDERR_TAIL_CHARS = 1500
+_LOGIN_WAIT_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -422,7 +424,8 @@ async def _start_browser_with_retry(
         if attempt < total_attempts:
             await asyncio.sleep(delay * attempt)
 
-    error = RuntimeError(
+    error = CodedError(
+        "E-BRW-002",
         f"浏览器启动失败：{executable}\n"
         f"配置目录：{config.user_data_dir}\n"
         f"{last_failure}\n"
@@ -449,9 +452,12 @@ async def _open_selected_browser(url: str, browser: str, executable: str) -> Non
     _browser = await _start_browser_with_retry(config)
     try:
         _tab = await _browser.get(url, new_window=True)
-    except Exception:
+    except Exception as e:
         await shutdown()
-        raise
+        raise CodedError(
+            "E-BRW-003",
+            f"打开 BOSS 页面失败（{url}）：{type(e).__name__}: {e}",
+        ) from e
     _browser_name = browser
     try:
         await _tab.activate()
@@ -541,14 +547,18 @@ async def log_in() -> None:
     except Exception as e:
         log.warning("查找微信入口出错（%s），请手动选择登录方式", e)
 
-    log.info("等待扫码登录... (最多 300 秒)")
-    deadline = asyncio.get_event_loop().time() + 300
+    log.info("等待扫码登录... (最多 %d 秒)", _LOGIN_WAIT_SECONDS)
+    deadline = asyncio.get_event_loop().time() + _LOGIN_WAIT_SECONDS
     while asyncio.get_event_loop().time() < deadline:
         if await _is_logged_in():
             log.info("登录成功！cookie 已写入 profile，下次跑应该不用再扫")
             return
         await asyncio.sleep(2)
-    log.warning("登录超时，请确认是否已扫码登录")
+    raise CodedError(
+        "E-LGN-001",
+        f"登录超时：等待 {_LOGIN_WAIT_SECONDS} 秒仍未检测到已登录 BOSS。"
+        "请在工具打开的浏览器里完成微信扫码登录后重试。",
+    )
 
 
 # ---------- JS 评估辅助 ----------
@@ -811,7 +821,7 @@ async def apply_page_filters(
             label = _PAGE_FILTER_LABELS.get(str(group_name), str(group_name))
             message = f"页面筛选失败：{label}={value}"
             if strict:
-                raise RuntimeError(message)
+                raise CodedError("E-PAGE-001", message)
             detailed_message = f"{message}。已继续运行，本地规则继续兜底。"
             suggestion = "你可以在 BOSS 页面手动筛选到合适页面，再回到 GUI 直接点击开始运行。"
             log.warning("%s%s", detailed_message, suggestion)
@@ -1192,7 +1202,10 @@ async def send_chat_message(text: str) -> None:
     """把 text 打进 ``#chat-input``，优先点击发送按钮。"""
     chat = await _tab.select("#chat-input", timeout=10)
     if not chat:
-        raise RuntimeError("发送消息失败：未找到聊天输入框（#chat-input），无法输入固定招呼语")
+        raise CodedError(
+            "E-SEND-003",
+            "发送消息失败：未找到聊天输入框（#chat-input），无法输入固定招呼语",
+        )
     await chat.send_keys(text)
     await asyncio.sleep(3)
     # BOSS 2026-08 改版后回车不再稳定触发发送，优先点击页面发送按钮。
@@ -1255,11 +1268,12 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
     if not path.is_file():
         raise FileNotFoundError(f"发送图片不存在：{image_path}")
     if _tab is None:
-        raise RuntimeError("浏览器页面尚未打开，无法发送图片")
+        raise CodedError("E-BRW-004", "浏览器页面尚未打开，无法发送图片")
 
     baseline, total_messages = await _read_self_chat_image_state()
     if baseline is None:
-        raise RuntimeError(
+        raise CodedError(
+            "E-IMG-003",
             "无法读取当前聊天窗口的己方图片消息数，已中止发送图片（页面可能未加载完成）"
         )
     if baseline == 0 and total_messages:
@@ -1277,17 +1291,19 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
         upload_input = None
     if upload_input is None:
         if find_error is not None:
-            raise RuntimeError(
+            raise CodedError(
+                "E-IMG-001",
                 f"查找 BOSS 聊天图片上传入口失败：{find_error}"
             ) from find_error
-        raise RuntimeError(
+        raise CodedError(
+            "E-IMG-001",
             f"未找到 BOSS 聊天图片上传入口（{_CHAT_IMAGE_INPUT_SELECTOR}）"
         )
 
     try:
         await upload_input.send_file(str(path.resolve()))
     except Exception as e:  # noqa: BLE001
-        raise RuntimeError(f"触发图片上传失败：{type(e).__name__}: {e}") from e
+        raise CodedError("E-IMG-002", f"触发图片上传失败：{type(e).__name__}: {e}") from e
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
@@ -1320,16 +1336,19 @@ async def send_chat_image(image_path: str, timeout: float = 30.0) -> None:
             await asyncio.sleep(1)
             return
     if last_state == "unreadable":
-        raise RuntimeError(
+        raise CodedError(
+            "E-IMG-003",
             "无法读取聊天消息状态（页面未响应或 BOSS 聊天 DOM 可能已改版），"
             "无法确认图片是否已发送"
         )
     if last_state == "empty_chat":
-        raise RuntimeError(
+        raise CodedError(
+            "E-IMG-003",
             "未检测到聊天消息列表（.message-item）：页面可能未加载完成，"
             "或 BOSS 聊天 DOM 已改版，无法确认图片是否已发送"
         )
-    raise RuntimeError(
+    raise CodedError(
+        "E-IMG-004",
         f"发送图片超时（{timeout:g} 秒内未在聊天区看到新的图片消息）：{path.name}。"
         "请检查 BOSS 是否提示图片上限、格式受限或上传失败。"
     )

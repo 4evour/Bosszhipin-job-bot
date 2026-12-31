@@ -476,6 +476,34 @@ state:
 
         assert os.environ["BOSS_PROFILE_NAME"] == "backend"
 
+    def test_cli_main_prints_friendly_error_when_run_fails(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        async def failing_run_automation(usr_name, label, dry_run):
+            raise RuntimeError("必须选择运行模式：scan、review 或 auto")
+
+        class FakeLoop:
+            def run_until_complete(self, coro):
+                import asyncio
+
+                return asyncio.run(coro)
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("BOSS_USR_NAME", "张三")
+        monkeypatch.setattr(main, "run_automation", failing_run_automation)
+        monkeypatch.setattr(main.uc, "loop", lambda: FakeLoop())
+        monkeypatch.setattr(main.sys, "argv", ["boss-zhipin"])
+
+        with pytest.raises(SystemExit) as exc:
+            main._cli_main()
+
+        assert exc.value.code == 1
+        err = capsys.readouterr().err
+        assert "[E-CFG-002] 未选择运行模式" in err
+        assert "可能原因：" in err
+        assert "建议操作：" in err
+        assert "Traceback" not in err
+
 
 class TestRunAutomation:
     def test_run_automation_uses_profile_flow_without_resume_or_llm_args(

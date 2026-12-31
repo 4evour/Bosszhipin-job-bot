@@ -99,6 +99,11 @@ def test_exception_emits_error_and_loop_ended():
         assert kinds == ["browser_started", "error", "loop_ended"]
         error_event = events[1]
         assert error_event.payload["stage"] == "main_loop"
+        assert error_event.payload["code"] == "E-CFG-099"
+        assert error_event.payload["title"] == "输入或配置不合法"
+        assert error_event.payload["cause"]
+        assert error_event.payload["suggestion"]
+        assert "ValueError: boom" in error_event.payload["technical"]
         assert "ValueError" in error_event.payload["message"]
         assert "boom" in error_event.payload["message"]
         assert events[-1].payload["reason"] == "error"

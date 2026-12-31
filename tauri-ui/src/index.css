@@ -234,7 +234,7 @@
   }
 
   .event-details {
-    @apply block break-all text-[10px] leading-relaxed text-[var(--muted-fg)];
+    @apply block whitespace-pre-wrap break-words text-[10px] leading-relaxed text-[var(--muted-fg)];
   }
 
   .event-kind {

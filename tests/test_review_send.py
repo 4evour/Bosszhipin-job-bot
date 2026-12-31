@@ -672,6 +672,72 @@ def test_click_contact_reports_chat_timeout_with_context(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_auto_send_chat_timeout_emits_structured_error(monkeypatch):
+    async def scenario():
+        events: list[tuple[str, dict]] = []
+        sleeps: list[float] = []
+        sent: list[str] = []
+
+        async def get_jd(index: int):
+            return "深圳 具身智能数据采集员" if index == 1 else None
+
+        async def wait_for_chat(selector: str, timeout: float = 50):
+            return False
+
+        async def no_dialog(timeout: float = 5):
+            return False
+
+        monkeypatch.setenv("BOSS_AUTO_SEND_FIXED_GREETING", "1")
+        monkeypatch.setenv("BOSS_FIXED_GREETING", FIXED_GREETING)
+        monkeypatch.setenv("BOSS_AUTO_SEND_MAX_SENT", "1")
+        monkeypatch.setenv("BOSS_AUTO_TITLE_KEYWORDS", "具身智能")
+        _patch_browser(monkeypatch, get_jd=get_jd, sent=sent, sleeps=sleeps)
+        _patch_job_postings(
+            monkeypatch,
+            {1: ("具身智能数据采集员", "深圳 具身智能数据采集员")},
+        )
+        monkeypatch.setattr(write_response.finding_jobs, "wait_for_css", wait_for_chat)
+        monkeypatch.setattr(
+            write_response.finding_jobs, "dismiss_greeting_dialog", no_dialog
+        )
+        monkeypatch.setattr(
+            write_response.finding_jobs,
+            "get_current_url",
+            lambda: "https://www.zhipin.com/web/geek/job-recommend",
+        )
+        monkeypatch.setattr(write_response, "log_attempt", lambda **kwargs: None)
+        monkeypatch.setattr(
+            write_response,
+            "_emit_progress",
+            lambda kind, **payload: events.append((kind, payload)),
+        )
+
+        await write_response.send_job_descriptions_to_chat(
+            usr_name="测试",
+            url="https://example.test",
+            browser_type="chrome",
+            label="",
+            dry_run=False,
+        )
+
+        error_events = [payload for kind, payload in events if kind == "error"]
+        assert error_events
+        error = error_events[-1]
+        assert error["code"] == "E-SEND-002"
+        assert error["title"] == "进入聊天页超时"
+        assert error["job_index"] == 1
+        assert error["job_title"] == "具身智能数据采集员"
+        assert error["url"] == "https://www.zhipin.com/web/geek/job-recommend"
+        assert "未出现聊天输入框" in error["message"]
+        assert "不要重复点同一岗位" in error["suggestion"]
+        assert "可能原因：" not in error["message"]
+        assert error["cause"]
+        assert error["technical"].startswith("CodedError:")
+        assert not any(kind == "letter_sent" for kind, _ in events)
+
+    asyncio.run(scenario())
+
+
 def test_send_response_raises_when_return_to_list_fails(monkeypatch):
     async def scenario():
         async def send_chat(text: str):
@@ -1558,6 +1624,8 @@ def test_image_mode_stay_on_page_failure_reports_greeting_already_sent(
         assert "未发送固定招呼语" not in record["match"]["error"]
         error_events = [payload for kind, payload in events if kind == "error"]
         assert error_events and "固定招呼语已发送" in error_events[-1]["message"]
+        assert error_events[-1]["code"] == "E-IMG-005"
+        assert error_events[-1]["title"] == "图片发送失败，固定招呼语已发出"
 
     asyncio.run(scenario())
 
@@ -1696,6 +1764,7 @@ def test_auto_image_send_failure_records_failed_log(monkeypatch, tmp_path):
         assert "固定招呼语已发送" in record["match"]["error"]
         error_events = [payload for kind, payload in events if kind == "error"]
         assert error_events and "图片发送失败" in error_events[-1]["message"]
+        assert error_events[-1]["code"] == "E-IMG-005"
         # 原流程没有把这次发送记成 sent，也没有继续处理下一个岗位。
         assert not any(
             kind == "letter_sent" and payload.get("status") == "sent"

@@ -135,8 +135,44 @@ export function formatEventForDisplay(
         reason === "error" ? "error" : "info",
       );
     }
-    case "error":
-      return view(time, "运行错误", message || "运行过程中发生错误", payload, "error");
+    case "error": {
+      const code = text(payload.code);
+      const errorTitle = text(payload.title);
+      const cause = text(payload.cause);
+      const suggestion = text(payload.suggestion);
+      const stageLabel = text(payload.category_label) || text(payload.stage_label);
+      const technical = text(payload.technical);
+      const jobIndex = text(payload.job_index);
+      const jobTitle = text(payload.job_title);
+      const url = text(payload.url);
+      const jobPrefix =
+        jobIndex || jobTitle
+          ? `岗位${jobIndex ? ` #${jobIndex}` : ""}${jobTitle ? `《${jobTitle}》` : ""}：`
+          : "";
+      const summary = message
+        ? `${jobPrefix}${message}`
+        : jobPrefix
+          ? `${jobPrefix}运行过程中发生错误`
+          : "运行过程中发生错误";
+      const detailLines: string[] = [];
+      const codeAndStage = [
+        code ? `错误码：${code}` : "",
+        stageLabel ? `环节：${stageLabel}` : "",
+      ].filter(Boolean);
+      if (codeAndStage.length) detailLines.push(codeAndStage.join(" · "));
+      if (cause) detailLines.push(`可能原因：${cause}`);
+      if (suggestion) detailLines.push(`建议操作：${suggestion}`);
+      if (url) detailLines.push(`当前页面：${url}`);
+      if (technical) detailLines.push(`技术信息：${technical}`);
+      return view(
+        time,
+        errorTitle ? `运行错误：${errorTitle}` : "运行错误",
+        summary,
+        payload,
+        "error",
+        detailLines.length ? detailLines.join("\n") : undefined,
+      );
+    }
     default:
       return view(time, event.kind, message || toDetails(payload), payload, "info");
   }
@@ -168,12 +204,13 @@ function view(
   summary: string,
   payload: Record<string, unknown>,
   severity: EventSeverity,
+  details?: string,
 ): EventDisplay {
   return {
     time,
     title,
     summary,
-    details: toDetails(payload),
+    details: details ?? toDetails(payload),
     severity,
   };
 }

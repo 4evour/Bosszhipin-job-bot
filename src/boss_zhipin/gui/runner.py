@@ -18,6 +18,7 @@ import asyncio
 import logging
 from typing import Awaitable, Callable, Optional
 
+from boss_zhipin.errors import describe_exception, log_error_info
 from boss_zhipin.gui.events import ProgressEvent, emit, set_emit_callback
 
 log = logging.getLogger(__name__)
@@ -49,8 +50,12 @@ async def _wrap(coro: Awaitable[None], *, had_error: Callable[[], bool]) -> None
             emit("loop_ended", reason="cancelled")
             raise  # 必须继续传，否则 Task 不会真正 cancelled
         except Exception as e:
-            log.exception("runner: main loop crashed")
-            emit("error", stage="main_loop", message=f"{type(e).__name__}: {e}")
+            error_info = describe_exception(e)
+            log_error_info(error_info, log)
+            # 结构化信息在事件里展示；完整堆栈留给 DEBUG 日志，避免默认日志
+            # 被一长串 traceback 淹没。
+            log.debug("runner: main loop crashed", exc_info=True)
+            emit("error", stage="main_loop", **error_info.to_event_payload())
             emit("loop_ended", reason="error")
     finally:
         # 不管是自然结束、cancel、还是异常，都要清 callback——避免下一次 start_run

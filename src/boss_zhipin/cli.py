@@ -31,6 +31,7 @@ import nodriver as uc
 from dotenv import load_dotenv
 
 from boss_zhipin.config.profiles import load_profile
+from boss_zhipin.errors import describe_exception, format_error_log
 from boss_zhipin.website_oper.write_response import (
     SEND_IMAGE_MODES,
     SUPPORTED_SEND_IMAGE_SUFFIXES,
@@ -429,7 +430,14 @@ def _cli_main() -> None:
     # run_automation 是 async 的（整段必须跑在同一个事件循环里，否则 nodriver
     # CDP 会在 run_until_complete 之间进入半死态导致 evaluate hang）。
     # 这里用 ``uc.loop().run_until_complete(...)`` 一次性跑完。
-    uc.loop().run_until_complete(run_automation(usr_name, label, dry_run))
+    try:
+        uc.loop().run_until_complete(run_automation(usr_name, label, dry_run))
+    except Exception as exc:
+        # CLI 也复用错误目录：输出人话标题、可能原因和建议操作，而不是
+        # 默认 traceback。技术堆栈仍可通过 LOGLEVEL=DEBUG 查看。
+        log.debug("CLI 运行失败", exc_info=True)
+        print(format_error_log(describe_exception(exc)), file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

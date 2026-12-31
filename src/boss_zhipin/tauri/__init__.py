@@ -31,6 +31,7 @@
 from os import environ
 from pathlib import Path
 import asyncio
+from functools import wraps
 
 # pytauri 多 example 共存时用，单 example 不需要——保留以匹配官方模板。
 environ.setdefault("_PYTAURI_DIST", "pytauri-wheel")
@@ -42,9 +43,15 @@ from anyio.from_thread import start_blocking_portal
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 from pytauri import Commands
-from pytauri.ipc import JavaScriptChannelId
+from pytauri.ipc import InvokeException, JavaScriptChannelId
 from pytauri.webview import WebviewWindow
 
+from boss_zhipin.errors import (
+    CodedError,
+    describe_exception,
+    format_error_brief,
+    log_error_info,
+)
 from boss_zhipin.gui import log_bridge, runner
 from boss_zhipin.gui.events import ProgressEvent
 from boss_zhipin.gui.profile_io import MAX_SEND_IMAGE_BYTES
@@ -56,6 +63,28 @@ BOSS_STANDALONE = environ.get("BOSS_TAURI_STANDALONE") == "1"
 log = logging.getLogger(__name__)
 
 commands = Commands()
+
+
+def _friendly_errors(fn):
+    """把命令里抛出的异常统一转成前端可读的 ``InvokeException``。
+
+    PyTauri 对普通异常默认只返回 ``repr(e)``（例如
+    ``ValueError('招呼语不能为空')``），用户既看不懂也不知道怎么处理。
+    这里复用错误目录生成「错误码 + 标题 + 建议」，同时把技术信息写进后端日志。
+    """
+
+    @wraps(fn)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await fn(*args, **kwargs)
+        except InvokeException:
+            raise
+        except Exception as exc:
+            info = describe_exception(exc)
+            log_error_info(info, log)
+            raise InvokeException(format_error_brief(info)) from exc
+
+    return wrapper
 
 
 class _CamelModel(BaseModel):
@@ -120,7 +149,8 @@ def _build_main_loop_factory(config: RunConfig):
             except SystemExit as exc:
                 # CLI 入口用 sys.exit 输出配置错误；GUI 里要转成运行时错误，
                 # 否则会从 asyncio task 里冒出 SystemExit。
-                raise RuntimeError(
+                raise CodedError(
+                    "E-CFG-010",
                     "profile 配置校验失败：请检查发送图片/招呼语文件是否存在且格式正确"
                 ) from exc
             # GUI 表单里的搜索词优先，便于用户临时调整后直接运行。
@@ -139,6 +169,7 @@ def _build_main_loop_factory(config: RunConfig):
 
 
 @commands.command()
+@_friendly_errors
 async def start_run(
     body: StartRunBody, webview_window: WebviewWindow
 ) -> dict[str, str]:
@@ -154,7 +185,7 @@ async def start_run(
     from boss_zhipin.gui.i18n import msg
 
     if runner.is_running():
-        raise RuntimeError(msg("err.already_running"))
+        raise CodedError("E-RUN-001", msg("err.already_running"))
 
     if not body.config.usr_name.strip():
         from boss_zhipin.config.profiles import load_profile
@@ -201,6 +232,7 @@ def _safe_send(channel, msg: str) -> None:
 
 
 @commands.command()
+@_friendly_errors
 async def stop_run() -> dict[str, str]:
     """前端 stop 按钮调。idempotent——没在跑也不报错。"""
     stopped = await runner.stop_run(timeout=30.0)
@@ -208,6 +240,7 @@ async def stop_run() -> dict[str, str]:
 
 
 @commands.command()
+@_friendly_errors
 async def shutdown_browser() -> dict[str, str]:
     """关工具启动的浏览器——给"完全重置"按钮用。stop_run 之后再调这个才能从头来。"""
     from boss_zhipin.website_oper import finding_jobs
@@ -222,12 +255,13 @@ class _OpenManualBrowserBody(_CamelModel):
 
 
 @commands.command()
+@_friendly_errors
 async def open_manual_browser(body: _OpenManualBrowserBody) -> dict:
     """只打开受控浏览器，供用户在 BOSS 网页端手动筛选后再运行。"""
     from boss_zhipin.website_oper import finding_jobs
 
     if runner.is_running():
-        raise RuntimeError("任务运行中，不能重新打开手动筛选页")
+        raise CodedError("E-RUN-001", "任务运行中，不能重新打开手动筛选页")
 
     return await finding_jobs.prepare_manual_boss_page(body.url, body.browser)
 
@@ -258,6 +292,7 @@ class _ReviewDecisionBody(_CamelModel):
 
 
 @commands.command()
+@_friendly_errors
 async def list_profiles() -> dict[str, list[dict[str, str]]]:
     """列出 ``profiles/*.yml``，供 GUI 下拉选择。"""
     from boss_zhipin.gui.profile_io import list_profiles as _list_profiles
@@ -266,6 +301,7 @@ async def list_profiles() -> dict[str, list[dict[str, str]]]:
 
 
 @commands.command()
+@_friendly_errors
 async def get_profile(body: _ProfileNameBody) -> dict:
     """读取合并后的 profile，用于 GUI 表单回填。"""
     from boss_zhipin.gui.profile_io import get_profile as _get_profile
@@ -274,6 +310,7 @@ async def get_profile(body: _ProfileNameBody) -> dict:
 
 
 @commands.command()
+@_friendly_errors
 async def save_profile(body: _SaveProfileBody) -> dict[str, str]:
     """保存 GUI 表单生成的 profile YAML。"""
     from boss_zhipin.gui.profile_io import save_profile as _save_profile
@@ -282,6 +319,7 @@ async def save_profile(body: _SaveProfileBody) -> dict[str, str]:
 
 
 @commands.command()
+@_friendly_errors
 async def get_greeting(body: _GreetingPathBody | None = None) -> dict[str, str]:
     """读取固定招呼语文件。"""
     from boss_zhipin.gui.profile_io import get_greeting as _get_greeting
@@ -291,6 +329,7 @@ async def get_greeting(body: _GreetingPathBody | None = None) -> dict[str, str]:
 
 
 @commands.command()
+@_friendly_errors
 async def save_greeting(body: _SaveGreetingBody) -> dict[str, str]:
     """保存固定招呼语文件。"""
     from boss_zhipin.gui.profile_io import save_greeting as _save_greeting
@@ -320,6 +359,7 @@ class _SendImagePathBody(_CamelModel):
 
 
 @commands.command()
+@_friendly_errors
 async def save_send_image(body: _SaveSendImageBody) -> dict:
     """保存用户为当前 profile 上传的固定发送图片。
 
@@ -339,6 +379,7 @@ async def save_send_image(body: _SaveSendImageBody) -> dict:
 
 
 @commands.command()
+@_friendly_errors
 async def get_send_image(body: _SendImagePathBody) -> dict:
     """读取已保存的发送图片，返回 metadata 与 GUI 预览 data URL。
 
@@ -354,6 +395,7 @@ async def get_send_image(body: _SendImagePathBody) -> dict:
 
 
 @commands.command()
+@_friendly_errors
 async def submit_review_decision(body: _ReviewDecisionBody) -> dict[str, str]:
     """提交 GUI 审核按钮结果。"""
     from boss_zhipin.gui import review_control
@@ -364,6 +406,7 @@ async def submit_review_decision(body: _ReviewDecisionBody) -> dict[str, str]:
 
 
 @commands.command()
+@_friendly_errors
 async def get_run_state() -> dict:
     """返回当前运行面板需要的基础状态。
 
@@ -379,6 +422,7 @@ async def get_run_state() -> dict:
 
 
 @commands.command()
+@_friendly_errors
 async def get_browser_page_state() -> dict:
     """返回当前受控 BOSS 页面状态，供 GUI 判断能否复用当前页面。"""
     from boss_zhipin.website_oper import finding_jobs

@@ -62,6 +62,7 @@ jobs:
           uv run python -c "from boss_zhipin.gui.review_control import request_review, decide, get_state, reset"
           uv run python -c "from boss_zhipin.gui.run_state import record, get_state"
           uv run python -c "from boss_zhipin.gui.i18n import msg"
+          uv run python -c "from boss_zhipin.errors import ErrorInfo, ErrorSpec, CodedError, describe_exception, format_error_log, format_error_brief"
 
       - name: 跑 pytest
         run: uv run pytest tests/ -v --tb=short

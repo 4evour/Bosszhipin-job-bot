@@ -36,6 +36,7 @@ from boss_zhipin.config.filter_rules import (
     explain_posting_match,
     match_posting,
 )
+from boss_zhipin.errors import CodedError, describe_exception, log_error_info
 from boss_zhipin.gui.events import emit as _emit_progress
 from boss_zhipin.website_oper import finding_jobs
 
@@ -191,7 +192,7 @@ def _send_image_mode() -> str:
     """当前运行的图片发送方式。缺省 off，保持历史行为。"""
     raw = os.getenv("BOSS_SEND_IMAGE_MODE", "").strip().lower() or "off"
     if raw not in SEND_IMAGE_MODES:
-        raise RuntimeError(f"不支持的发送图片方式：{raw}")
+        raise CodedError("E-CFG-007", f"不支持的发送图片方式：{raw}")
     return raw
 
 
@@ -206,18 +207,20 @@ def _resolve_send_image(mode: str) -> str | None:
         return None
     raw = _send_image_file()
     if not raw:
-        raise RuntimeError("已启用发送图片，但未配置图片文件（BOSS_SEND_IMAGE_FILE）")
+        raise CodedError(
+            "E-CFG-007", "已启用发送图片，但未配置图片文件（BOSS_SEND_IMAGE_FILE）"
+        )
     path = Path(raw).expanduser()
     try:
         path = path.resolve()
     except OSError as exc:
-        raise RuntimeError(f"解析发送图片路径失败：{raw}（{exc}）") from exc
+        raise CodedError("E-CFG-007", f"解析发送图片路径失败：{raw}（{exc}）") from exc
     if not path.is_file():
-        raise RuntimeError(f"找不到发送图片文件：{path}")
+        raise CodedError("E-CFG-007", f"找不到发送图片文件：{path}")
     if path.suffix.lower() not in SUPPORTED_SEND_IMAGE_SUFFIXES:
-        raise RuntimeError(f"发送图片格式不支持：{path.suffix or path.name}")
+        raise CodedError("E-CFG-007", f"发送图片格式不支持：{path.suffix or path.name}")
     if not _looks_like_supported_send_image(path):
-        raise RuntimeError(f"发送图片文件不是有效的 PNG/JPG/GIF：{path}")
+        raise CodedError("E-CFG-007", f"发送图片文件不是有效的 PNG/JPG/GIF：{path}")
     return str(path)
 
 
@@ -875,7 +878,7 @@ async def send_response_and_go_back(
             )
         send_greeting = False
     if send_greeting and not str(response or "").strip():
-        raise RuntimeError("固定招呼语为空，拒绝发送空消息")
+        raise CodedError("E-CFG-003", "固定招呼语为空，拒绝发送空消息")
     greeting_sent = greeting_already_sent
     if send_greeting:
         await finding_jobs.send_chat_message(response)
@@ -885,12 +888,13 @@ async def send_response_and_go_back(
             await finding_jobs.send_chat_image(image_path)
         except Exception as e:  # noqa: BLE001 - 转成用户能看懂的失败阶段
             phase = "固定招呼语已发送" if greeting_sent else "未确认固定招呼语状态"
+            code = "E-IMG-005" if greeting_sent else "E-IMG-006"
             log.error("图片发送失败（%s）：%s", phase, e)
-            raise RuntimeError(f"图片发送失败（{phase}）：{e}") from e
+            raise CodedError(code, f"图片发送失败（{phase}）：{e}") from e
     await finding_jobs.click_send_resume(timeout=5)
     await asyncio.sleep(10)
     if not await finding_jobs.return_to_job_list():
-        raise RuntimeError("发送后未能返回岗位列表")
+        raise CodedError("E-SEND-004", "发送后未能返回岗位列表")
 
 
 async def click_contact_and_send_response(
@@ -908,7 +912,7 @@ async def click_contact_and_send_response(
     """
     contact_xpath = "//a[contains(@class, 'op-btn-chat')]"
     if not await finding_jobs.click_by_xpath(contact_xpath, timeout=10):
-        raise RuntimeError("立即沟通按钮未找到")
+        raise CodedError("E-SEND-001", "立即沟通按钮未找到")
 
     greeting_already_sent = False
     if await finding_jobs.click_stay_on_page_if_present():
@@ -933,11 +937,11 @@ async def click_contact_and_send_response(
     if not await finding_jobs.wait_for_css("#chat-input", timeout=50):
         current_url = finding_jobs.get_current_url() or "未知"
         log.error("进入聊天页超时（当前 URL=%s），未找到 #chat-input", current_url)
-        raise RuntimeError(
+        raise CodedError(
+            "E-SEND-002",
             "进入聊天页失败：点击“立即沟通”后 50 秒内未出现聊天输入框"
             f"（#chat-input）。当前页面：{current_url}。"
-            "请检查是否还有 BOSS 确认弹窗、验证码/登录失效，"
-            "或聊天窗是否打开在其它标签页；本次未确认招呼语是否已发出。"
+            "本次未确认招呼语是否已发出。"
         )
     if image_path is None and send_greeting:
         # 保持旧调用形态，兼容只接收单个参数的调用方/测试替身。
@@ -1004,7 +1008,7 @@ async def _send_via_contact_with_image_failure_log(
     再决定是否重跑，避免无人值守地产生更多半成功触达。
     """
     if image_mode != "off" and not image_path:
-        raise RuntimeError("图片发送模式缺少图片路径，已中止发送")
+        raise CodedError("E-CFG-007", "图片发送模式缺少图片路径，已中止发送")
     try:
         if image_mode == "off":
             await click_contact_and_send_response(response)
@@ -1070,7 +1074,7 @@ async def send_job_descriptions_to_chat(
         auto_send_fixed_greeting=auto_send_fixed_greeting,
     )
     if send_mode == "unset":
-        raise RuntimeError("必须选择运行模式：scan、review 或 auto")
+        raise CodedError("E-CFG-002", "必须选择运行模式：scan、review 或 auto")
     # 扫描模式不会发送任何消息，图片配置不参与校验与执行。
     image_mode = "off" if scan_only else _send_image_mode()
     image_path = _resolve_send_image(image_mode) if image_mode != "off" else None
@@ -1099,7 +1103,7 @@ async def send_job_descriptions_to_chat(
         and greeting_required
         and not fixed_greeting
     ):
-        raise RuntimeError("固定招呼语模式必须设置 BOSS_FIXED_GREETING")
+        raise CodedError("E-CFG-003", "固定招呼语模式必须设置 BOSS_FIXED_GREETING")
 
     if use_current_page:
         await finding_jobs.ensure_current_tab()
@@ -1130,7 +1134,7 @@ async def send_job_descriptions_to_chat(
             emit_event=lambda payload: _emit_progress("page_filter", **payload),
         )
     if stop_on_captcha and await finding_jobs.captcha_visible():
-        raise RuntimeError("检测到验证码/安全验证，已按 BOSS_STOP_ON_CAPTCHA 停止")
+        raise CodedError("E-LGN-002", "检测到验证码/安全验证，已按 BOSS_STOP_ON_CAPTCHA 停止")
 
     start_job_index = (
         await finding_jobs.get_selected_job_index() if use_current_page else 1
@@ -1175,6 +1179,10 @@ async def send_job_descriptions_to_chat(
 
     while True:
         try:
+            # 给异常上下文一个确定的初值；如果这一轮在读到岗位前就报错，
+            # 错误日志不会带上一轮残留的岗位标题。
+            job = None
+            job_title = ""
             if auto_send_max_sent is not None and sent_count >= auto_send_max_sent:
                 log.info(
                     "已发送 %d 条，达到 BOSS_AUTO_SEND_MAX_SENT 上限，结束", sent_count
@@ -1917,10 +1925,17 @@ async def send_job_descriptions_to_chat(
             advance_position()
 
         except Exception as e:
-            log.exception("主循环抛异常: %s", e)
+            error_info = describe_exception(
+                e,
+                job_index=job_index,
+                job_title=job_title,
+                url=finding_jobs.get_current_url(),
+            )
+            log_error_info(error_info, log)
+            log.debug("主循环异常堆栈", exc_info=True)
             _emit_progress(
                 "error",
                 stage=f"job_index={job_index}",
-                message=f"{type(e).__name__}: {e}",
+                **error_info.to_event_payload(),
             )
             break

@@ -32,7 +32,10 @@ EventKind = Literal[
     "letter_sent",  # 招呼语处理完成，payload: {index, status, letter_len, match_explanation?, match_details?}
     "feed_exhausted",  # 推荐 feed 跑到底（连续 N 次拿不到 JD），payload: {total}
     "loop_ended",  # runner 包的整段结束，payload: {reason: "completed"|"cancelled"|"error"}
-    "error",  # 任何阶段抛了未捕获异常，payload: {stage, message}
+    # 任何阶段抛错。除兼容字段 stage/message 外，还带错误目录字段：
+    # {code, title, message, cause, suggestion, category, category_label,
+    #  technical, job_index?, job_title?, url?}
+    "error",
 ]
 
 

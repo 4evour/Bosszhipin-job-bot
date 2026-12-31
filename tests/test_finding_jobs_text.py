@@ -849,6 +849,61 @@ def test_apply_page_filters_raises_when_strict(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_log_in_times_out_with_coded_error(monkeypatch):
+    async def scenario():
+        async def not_logged_in():
+            return False
+
+        tab = _FakeTab(button=None)
+        tab.url = "https://www.zhipin.com/web/user/?ka=header-login"
+        monkeypatch.setattr(finding_jobs, "_is_logged_in", not_logged_in)
+        monkeypatch.setattr(finding_jobs, "_tab", tab)
+        monkeypatch.setattr(finding_jobs, "_LOGIN_WAIT_SECONDS", 0)
+
+        with pytest.raises(RuntimeError, match="登录超时") as exc:
+            await finding_jobs.log_in()
+
+        assert getattr(exc.value, "code", "") == "E-LGN-001"
+        assert "登录超时" in str(exc.value)
+
+    asyncio.run(scenario())
+
+
+def test_open_browser_page_failure_has_readable_context(monkeypatch):
+    async def scenario():
+        class BrokenBrowser:
+            async def get(self, url: str, new_window: bool = True):
+                raise RuntimeError("network down")
+
+        async def fake_start_browser(config):
+            return BrokenBrowser()
+
+        async def fake_shutdown():
+            return None
+
+        monkeypatch.setattr(finding_jobs, "_start_browser_with_retry", fake_start_browser)
+        monkeypatch.setattr(finding_jobs, "shutdown", fake_shutdown)
+        monkeypatch.setattr(finding_jobs, "_reap_profile_chrome", lambda path: None)
+        monkeypatch.setattr(finding_jobs.os, "makedirs", lambda *args, **kwargs: None)
+        try:
+            with pytest.raises(RuntimeError, match="打开 BOSS 页面失败") as exc:
+                await finding_jobs._open_selected_browser(
+                    "https://www.zhipin.com/web/geek/job-recommend",
+                    "chrome",
+                    "chrome.exe",
+                )
+
+            assert getattr(exc.value, "code", "") == "E-BRW-003"
+            assert "当前页面" not in str(exc.value)  # 这里是打开页面失败，不是页面内错误
+            assert "https://www.zhipin.com/web/geek/job-recommend" in str(exc.value)
+        finally:
+            monkeypatch.setattr(finding_jobs, "_browser", None)
+            monkeypatch.setattr(finding_jobs, "_tab", None)
+            monkeypatch.setattr(finding_jobs, "_browser_name", None)
+
+    asyncio.run(scenario())
+
+
 def test_captcha_visible_reads_page_text(monkeypatch):
     async def scenario():
         async def safe_evaluate(js: str, timeout: float = 5):
