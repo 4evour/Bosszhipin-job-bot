@@ -429,6 +429,55 @@ async def get_browser_page_state() -> dict:
 
     return finding_jobs.get_browser_page_state()
 
+
+def _app_info() -> dict:
+    """当前应用版本与运行模式。
+
+    ``standalone`` 表示这是打出来的安装版（Rust 主进程 + 嵌入式 Python）；
+    wheel / 源码开发模式不提供应用内更新，前端据此隐藏更新入口。版本号来自
+    安装的 Python 包，release 时由 ``scripts/set_version.py`` 从 git tag 注入，
+    与 Tauri updater 读取的 binary 版本一致。
+    """
+    from importlib.metadata import PackageNotFoundError, version as package_version
+
+    from boss_zhipin.paths import is_standalone
+
+    try:
+        app_version = package_version("bosszhipin-job-bot")
+    except PackageNotFoundError:
+        app_version = "0.0.0"
+    return {"version": app_version, "standalone": is_standalone()}
+
+
+@commands.command()
+@_friendly_errors
+async def get_app_info() -> dict:
+    """返回版本与运行模式；前端用它决定是否展示「检查更新」。"""
+    return _app_info()
+
+
+def _build_tauri_plugins() -> list:
+    """注册 Tauri 官方 updater / process 插件（从 Python 侧构建 builder 时传入）。
+
+    插件实现编在 Rust 侧：standalone 由 ``src-tauri/Cargo.toml`` 的
+    ``pytauri/plugin-updater`` / ``plugin-process`` feature 引入，wheel 模式由
+    ``pytauri-wheel`` 自带。这里只做存在性判断后构建插件实例，避免未启用
+    feature 的构建直接 import 失败。
+    """
+    from pytauri import EXT_MOD
+
+    pytauri_plugins = getattr(EXT_MOD, "pytauri_plugins", None)
+    if pytauri_plugins is None:
+        return []
+
+    plugins = []
+    if getattr(pytauri_plugins, "PLUGIN_UPDATER", False):
+        plugins.append(pytauri_plugins.updater.Builder.build())
+    if getattr(pytauri_plugins, "PLUGIN_PROCESS", False):
+        plugins.append(pytauri_plugins.process.init())
+    return plugins
+
+
 def main() -> int:
     """启动 PyTauri app——根据 BOSS_TAURI_STANDALONE 自动切换 wheel / standalone。"""
     if BOSS_STANDALONE:
@@ -465,8 +514,11 @@ def main() -> int:
         ctx = context_factory(SRC_TAURI_DIR, tauri_config=tauri_config)
 
     with start_blocking_portal("asyncio") as portal:
+        # updater / process 插件必须在 build 时注册，前端的
+        # plugin:updater|check 等命令才能被 ACL 和命令路由识别。
         app = builder_factory().build(
             context=ctx,
             invoke_handler=commands.generate_handler(portal),
+            plugins=_build_tauri_plugins(),
         )
         return app.run_return()

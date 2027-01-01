@@ -32,6 +32,7 @@ def test_tauri_ipc_commands_match_gui_v02_contract():
         "get_run_state",
         "get_browser_page_state",
         "submit_review_decision",
+        "get_app_info",
     }
 
 

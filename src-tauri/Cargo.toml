@@ -32,8 +32,16 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 pyo3 = "0.25"
-pytauri = "0.8"
+# Tauri 官方插件由 Python 侧通过 EXT_MOD.pytauri_plugins 注册（见
+# src/boss_zhipin/tauri/__init__.py）。standalone 模式必须在这里显式打开
+# feature，插件代码才会编进 Rust binary；wheel 模式由 pytauri-wheel 自带。
+pytauri = { version = "0.8", features = ["plugin-updater", "plugin-process"] }
 tauri-plugin-pytauri = "0.8"
+# tauri-build 只会从**直接依赖**收集插件权限（updater:default /
+# process:default）；插件本身已由 pytauri 的 feature 引入，但若这里不直接
+# 依赖，编译期 ACL 会报 "Permission updater:default not found"。
+tauri-plugin-updater = { version = "2", features = ["zip"] }
+tauri-plugin-process = "2"
 
 # standalone bundle 用独立 profile，不污染 `tauri dev` 的 target/release
 # （pytauri 官方 build-standalone 教程的做法）

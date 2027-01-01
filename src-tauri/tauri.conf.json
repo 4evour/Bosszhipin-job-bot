@@ -50,5 +50,16 @@
         "installMode": "currentUser"
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyRkNDMjdDN0RENDM0QkYKUldTL05OUjlmTUw4c21MaW0xMm1hUmtsM3VpbFp6WWNRYkQ5QzlnWGZIb3AzREFZSFg2SmdnSHMK",
+      "endpoints": [
+        "https://github.com/4evour/Bosszhipin-job-bot/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

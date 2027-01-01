@@ -28,3 +28,15 @@ height = 720
 minWidth = 600
 minHeight = 400
 dragDropEnabled = false
+
+# 应用内更新（Tauri 官方 updater 插件）。standalone 的同一份配置在
+# src-tauri/tauri.conf.json；endpoints / pubkey / windows.installMode 必须保持一致
+# （tests/test_tauri_updater_config.py 有同步守卫）。
+[plugins.updater]
+pubkey = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyRkNDMjdDN0RENDM0QkYKUldTL05OUjlmTUw4c21MaW0xMm1hUmtsM3VpbFp6WWNRYkQ5QzlnWGZIb3AzREFZSFg2SmdnSHMK"
+endpoints = [
+    "https://github.com/4evour/Bosszhipin-job-bot/releases/latest/download/latest.json",
+]
+
+[plugins.updater.windows]
+installMode = "passive"

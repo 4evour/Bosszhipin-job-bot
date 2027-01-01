@@ -6,4 +6,7 @@ windows = ["main"]
 permissions = [
     "core:default",
     "pytauri:default",
+    # 应用内更新：check / download / install + 安装后重启。
+    "updater:default",
+    "process:default",
 ]
