@@ -28,3 +28,17 @@ def test_technical_and_contributor_docs_describe_current_stack():
             assert not re.search(rf"\b{re.escape(term)}\b", text, re.IGNORECASE), (
                 f"{filename} 仍包含旧技术栈描述：{term}"
             )
+
+
+def test_agents_md_documents_release_update_rules():
+    """AGENTS.md 是通用 agent 入口，必须写明更新说明来源与发布规则。"""
+    text = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    for needle in (
+        "latest.json",
+        "vX.Y.Z",
+        "TAURI_SIGNING_PRIVATE_KEY",
+        "Publish",
+        "更新内容",
+    ):
+        assert needle in text
+    assert "AGENTS.md" in (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")

@@ -88,6 +88,26 @@ Fix bug
 
 每个 commit 限定在一件事 —— review 难度跟 diff size 是平方关系，把 5 件事打成 5 个 commit 比堆一个大 commit 容易看得多。不要使用带 AI 协作者署名的 `Co-Authored-By` trailer。
 
+## 发版与自动更新
+
+从 v0.6.0 起，安装版会在应用内展示「更新内容」。它不是手写的：release workflow 会把
+上一个稳定 tag 到本次 tag 的提交主题和 GitHub 自动生成的变更说明写进 `latest.json` 的
+`notes`，所以 **commit 主题就是用户看到的更新说明**。
+
+- 面向用户的 commit 主题写成一句能直接展示给用户的变更说明（如 `feat(ui): ...`、
+  `fix: ...`），不要用 `wip` / `update` / `fix bug`；一个 commit 只做一件事。
+- 正式发版用稳定 tag `vX.Y.Z`，且打在 `main` 上；不要用 `-rc` / `-preview` tag 走正式更新
+  链路，预检完要删除对应 draft Release 和 tag。
+- 推 tag 后等 Release workflow 三个 build job 和 release job 全部成功；创建的是 draft
+  Release，必须核对资产与 `latest.json` 后手动 **Publish** 并标记 **Latest**，否则用户收不到更新。
+- 更新签名私钥 / 密码只放 GitHub Secrets 和本机备份，不提交、不随意轮换；已发布 tag
+  不移动或复用。
+- 发版前同步 README / README_EN 的版本号、安装包名与大小，以及 CHANGELOG 最新条目；
+  发布后检查公网 `latest.json`。
+
+完整规范和检查清单见 [AGENTS.md](AGENTS.md) 与
+[docs/wiki/designs/auto-update.md](docs/wiki/designs/auto-update.md)。
+
 ## PR 描述
 
 模板（不强制，建议跟）：

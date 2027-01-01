@@ -372,14 +372,16 @@ pnpm --dir tauri-ui test
 pnpm --dir tauri-ui build
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/wiki](docs/wiki/README.md) for more conventions.
+See [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), and [docs/wiki](docs/wiki/README.md) for more conventions.
 
 ### Publishing a release (maintainers)
 
-- Pushing a `vX.Y.Z` tag triggers the [Release workflow](.github/workflows/release.yml), builds the Windows x64, Mac Apple-silicon, and Mac Intel installers, generates `SHA256SUMS.txt`, and creates a **draft Release**. Publish it manually after checking the assets.
-- The release body uses the fixed [`.github/release-notes-template.md`](.github/release-notes-template.md) plus GitHub-generated commit notes. [`scripts/release_metadata.py`](scripts/release_metadata.py) fills in the current filenames, sizes, and checksums and fails if any platform has zero or duplicate installers.
-- Before publishing, verify the three filenames and sizes, the `SHA256SUMS.txt` manifest, and the version and filenames in the install table of both READMEs. When download steps or filenames change, update both READMEs and the release template too.
-- Old `v*-mac-preview.*` tags belong to the historical Mac preview pipeline; do not mix them with stable `vX.Y.Z` releases.
+- Read [AGENTS.md](AGENTS.md) and the [in-app update design](docs/wiki/designs/auto-update.md) before releasing. The update dialog's "What's new" text is generated automatically from commit subjects since the previous stable tag, plus GitHub's generated notes, so write commit subjects as user-facing release notes.
+- Pushing a `vX.Y.Z` tag on `main` triggers the [Release workflow](.github/workflows/release.yml): it builds the Windows x64, Mac Apple-silicon, and Mac Intel installers and updater packages, generates every `.sig`, `latest.json`, and `SHA256SUMS.txt`, and creates a **draft Release**.
+- After all three build jobs (Windows, macOS arm64, macOS Intel) and the release job succeed, verify the three installers, both macOS `*.app.tar.gz` files, every `.sig`, `latest.json`, and `SHA256SUMS.txt`, then **Publish** and mark **Latest**. A draft alone does not deliver updates.
+- The release body combines the fixed [`.github/release-notes-template.md`](.github/release-notes-template.md), commit history, and GitHub-generated notes. [`scripts/release_metadata.py`](scripts/release_metadata.py) fills in filenames, sizes, and checksums and fails if any platform is missing an updater package or signature. The workflow also refuses to create a release when there is no commit-level update content.
+- Before publishing, update the version, filenames, and sizes in both READMEs and add the latest CHANGELOG entry. After publishing, check `https://github.com/4evour/Bosszhipin-job-bot/releases/latest/download/latest.json` for `version`, `notes`, and all three platform URLs.
+- Keep the updater signing key and password only in GitHub Secrets (`TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) and an offline backup; never commit them or rotate them casually. Never move, delete, or reuse a published tag. Old `v*-mac-preview.*` tags belong to the historical Mac preview pipeline; do not mix them with stable `vX.Y.Z` releases.
 
 ## Disclaimer and acknowledgements
 

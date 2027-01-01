@@ -18,6 +18,16 @@
 - **签名**：私钥只放在 GitHub Secrets（`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`），公钥写在应用配置里。应用下载更新包后先做 minisign 验签，再安装。
 - **前端**：`get_app_info` 返回当前版本和 `standalone`；仅安装版显示版本号、更新入口与更新弹窗。更新内容来自 `latest.json` 的 `notes`：release job 会合并「上一个稳定 tag 到当前 tag 的提交列表」和 GitHub 自动生成的变更说明（含 Full Changelog 链接）；直接推到 main 的提交也能出现在更新弹窗里。
 
+## 更新说明来源与发版规范
+
+- 更新弹窗的「更新内容」不是手工维护的：release job 用 `git log --no-merges` 列出上一个稳定
+  tag 到当前 tag 的提交主题，再拼接 GitHub generate-notes 的变更说明，写入 `latest.json` 的
+  `notes`。因此 **commit 主题就是用户看到的更新说明**，写 commit 时就要写清楚改了什么。
+- release workflow 在生成更新说明后会检查至少存在一条 `* ...` 提交级条目；没有就直接失败，
+  避免发出版本却没有可展示的更新内容。
+- 稳定 tag、必须 Publish 为 Latest、签名密钥与 tag 不可变等完整强制规则见
+  [AGENTS.md](../../../AGENTS.md)。发版前按该文件执行。
+
 ## 发布步骤
 
 1. 确认 GitHub 仓库 Secrets 中已有 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。

@@ -560,6 +560,9 @@ def test_release_workflow_builds_checksum_and_fixed_notes():
     assert "dist/generated-notes.md" in notes_run
     assert "git describe --tags" in notes_run
     assert "--exclude '*-*'" in notes_run
+    # 没有提交级更新内容时拒绝发版，避免更新弹窗出现空白说明。
+    assert "grep -q '^\\* '" in notes_run
+    assert "没有提交级更新内容" in notes_run
     checkout = next(
         step for step in steps if str(step.get("uses", "")).startswith("actions/checkout")
     )

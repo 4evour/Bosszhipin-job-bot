@@ -395,14 +395,16 @@ pnpm --dir tauri-ui test
 pnpm --dir tauri-ui build
 ```
 
-更多开发约定见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [docs/wiki](docs/wiki/README.md)。
+更多开发约定见 [CONTRIBUTING.md](CONTRIBUTING.md)、[AGENTS.md](AGENTS.md) 与 [docs/wiki](docs/wiki/README.md)。
 
 ### 发布新版（维护者）
 
-- 推送 `vX.Y.Z` 标签会触发 [Release workflow](.github/workflows/release.yml)，构建 Windows x64、Mac Apple 芯片、Mac Intel 三个安装包，自动生成 `SHA256SUMS.txt`，并创建 **draft Release**；确认资产齐全后再手动发布。
-- Release 正文由固定模板 [`.github/release-notes-template.md`](.github/release-notes-template.md) 和 GitHub 自动生成的变更说明组成，安装包文件名、大小、校验值由 [`scripts/release_metadata.py`](scripts/release_metadata.py) 填入；该脚本也会校验三个平台产物是否恰好各有一个。
-- 发布前核对：三个安装包的文件名、大小、`SHA256SUMS.txt` 校验清单，以及本 README 中「我该下载哪个安装包」的版本号和文件名。改动下载方式或文件名时，同步更新 README、README_EN 与 Release 模板。
-- 旧 `v*-mac-preview.*` 标签对应历史 Mac 测试版流程，不再作为日常下载入口；不要把它和正式版 `vX.Y.Z` 混用。
+- 发版前先读 [AGENTS.md](AGENTS.md) 与 [自动更新设计文档](docs/wiki/designs/auto-update.md)。更新弹窗里的「更新内容」会自动取自上一个稳定 tag 到本次 tag 的提交主题（加上 GitHub 自动生成的变更说明），所以 commit 主题要按“给用户看的更新说明”来写清楚。
+- 推送 `vX.Y.Z` 标签（正式 tag 必须打在 `main` 上）会触发 [Release workflow](.github/workflows/release.yml)：构建 Windows x64、Mac Apple 芯片、Mac Intel 三个安装包与 updater 更新包，生成全部 `.sig`、`latest.json` 和 `SHA256SUMS.txt`，并创建 **draft Release**。
+- 等 Windows / macOS arm64 / macOS Intel 三个 build job 和 release job 全部成功后，核对 draft Release 里的三个安装包、两个 macOS `*.app.tar.gz`、所有 `.sig`、`latest.json` 和 `SHA256SUMS.txt`，确认无误再 **Publish** 并标记 **Latest**。只停在 draft 不会让用户收到更新。
+- Release 正文由固定模板 [`.github/release-notes-template.md`](.github/release-notes-template.md)、提交历史和 GitHub 自动变更说明组成；安装包文件名、大小、校验值由 [`scripts/release_metadata.py`](scripts/release_metadata.py) 填入；缺任一平台更新包或签名会直接失败。更新说明里没有任何提交级条目时，workflow 也会拒绝创建 Release。
+- 发布前同步核对本 README / README_EN 中「我该下载哪个安装包」的版本号、文件名与大小，并补 CHANGELOG 最新条目；发布后打开 `https://github.com/4evour/Bosszhipin-job-bot/releases/latest/download/latest.json` 核对 `version`、`notes` 和三平台 URL。
+- 更新签名私钥与密码只在 GitHub Secrets（`TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）和本机备份，不提交、不随意轮换；已发布 tag 不移动、不删除、不复用。旧 `v*-mac-preview.*` 标签对应历史 Mac 测试版流程，不要和正式版 `vX.Y.Z` 混用。
 
 ## 免责声明与致谢
 

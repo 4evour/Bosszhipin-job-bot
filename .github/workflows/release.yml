@@ -183,6 +183,11 @@ jobs:
             echo
             cat dist/github-generated-notes.md
           } > dist/generated-notes.md
+          # 守卫：至少要有提交级更新内容，避免发出版本却没有可展示的「更新内容」。
+          if ! grep -q '^\* ' dist/generated-notes.md; then
+            echo "❌ 没有提交级更新内容，拒绝创建 Release：请确认 tag 打在包含新提交的 main 上，且使用了稳定 tag" >&2
+            exit 1
+          fi
 
       # 校验三个平台产物齐全、生成 SHA256SUMS.txt，用固定模板组装 Release 说明；
       # 传 --repository 后还会校验三平台 updater 产物与 .sig 并生成 latest.json。

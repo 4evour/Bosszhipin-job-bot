@@ -1,3 +1,16 @@
+## 2027-01-01 - 用 AGENTS.md 规范发版与更新说明
+
+### 变更内容
+- 新增根目录 `AGENTS.md` 作为通用 agent 入口，写明应用内更新说明的来源、commit 主题写法、稳定 tag、draft Release 必须 Publish 为 Latest、签名密钥与 tag 不可变等强制规则。
+- release workflow 在生成更新说明后校验至少存在一条提交级更新内容，没有就直接失败，避免发出空白更新说明的版本。
+- `CLAUDE.md` 指向 `AGENTS.md`；`CONTRIBUTING.md`、`README.md`、`README_EN.md` 的维护者发版说明及 `docs/wiki/designs/auto-update.md` 同步更新。
+
+### 原因
+避免以后发版时漏写用户可见的更新内容，或只创建 draft Release 未发布导致客户端收不到更新。
+
+### 影响范围
+- 只影响 agent 协作文档与发布校验，不改变应用运行时行为。
+
 ## 2027-01-01 - 应用内自动更新与更新内容展示
 
 ### 变更内容

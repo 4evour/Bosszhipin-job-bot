@@ -2,6 +2,8 @@
 
 给 AI 协作者（Claude Code / Cursor / Copilot）的项目背景说明。读完这一份再动代码。
 
+> 通用 agent 入口（含发版与自动更新规范）见 [AGENTS.md](AGENTS.md)，开工前两份都读。
+
 ## 项目是干嘛的
 
 一个 BOSS 直聘自动打招呼脚本：
