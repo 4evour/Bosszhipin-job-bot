@@ -88,6 +88,11 @@ export type SendImagePreview = SendImageInfo & {
   data_url: string;
 };
 
+export type AppInfo = {
+  version: string;
+  standalone: boolean;
+};
+
 // ---------- wrappers ----------
 
 export const ipc = {
@@ -111,4 +116,6 @@ export const ipc = {
     pyInvoke<{ status: string; decision: string }>("submit_review_decision", { decision }),
   getRunState: () => pyInvoke<RunState>("get_run_state", {}),
   getBrowserPageState: () => pyInvoke<BrowserPageState>("get_browser_page_state", {}),
+  /** 当前应用版本与运行形态。非 standalone（wheel/dev）不展示更新入口。 */
+  getAppInfo: () => pyInvoke<AppInfo>("get_app_info", {}),
 };

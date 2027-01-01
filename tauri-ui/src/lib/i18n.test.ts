@@ -42,3 +42,109 @@ describe("optionLabel", () => {
     expect(translate("en", "sendImage.switchBlocked")).toContain("Image upload");
   });
 });
+
+describe("update labels", () => {
+  const updateKeys = [
+    "update.versionLabel",
+    "update.currentVersion",
+    "update.check",
+    "update.checking",
+    "update.viewUpdate",
+    "update.upToDate",
+    "update.bannerTitle",
+    "update.bannerMeta",
+    "update.bannerMetaNoDate",
+    "update.bannerAction",
+    "update.checkErrorTitle",
+    "update.checkErrorBody",
+    "update.retry",
+    "update.dismiss",
+    "update.dialogKicker",
+    "update.dialogTitle",
+    "update.currentVersionLabel",
+    "update.newVersionLabel",
+    "update.releasedOn",
+    "update.whatsNew",
+    "update.whatsNewHint",
+    "update.notesRegion",
+    "update.emptyNotes",
+    "update.later",
+    "update.closeAction",
+    "update.installNow",
+    "update.close",
+    "update.hintWindows",
+    "update.hintOther",
+    "update.runningBlocked",
+    "update.downloading",
+    "update.installing",
+    "update.relaunching",
+    "update.progressPreparing",
+    "update.progressDownloaded",
+    "update.downloadComplete",
+    "update.progressLabel",
+    "update.stepsLabel",
+    "update.stepDownload",
+    "update.stepInstall",
+    "update.stepRestart",
+    "update.keepOpen",
+    "update.percent",
+    "update.installErrorTitle",
+    "update.installErrorBody",
+    "update.relaunchErrorTitle",
+    "update.relaunchErrorBody",
+    "update.retryInstall",
+    "update.retryRelaunch",
+    "update.errorDetails",
+  ];
+
+  it("defines every update label in both Chinese and English", () => {
+    for (const key of updateKeys) {
+      for (const lang of ["zh", "en"] as const) {
+        const value = translate(lang, key);
+        expect(value, `${lang}:${key}`).not.toBe(key);
+        expect(value.trim().length, `${lang}:${key}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("renders the manual-check and update-flow copy", () => {
+    expect(translate("zh", "update.check")).toBe("检查更新");
+    expect(translate("en", "update.check")).toBe("Check for updates");
+    expect(translate("zh", "update.upToDate")).toBe("已是最新版本");
+    expect(translate("en", "update.upToDate")).toBe("Up to date");
+    expect(translate("zh", "update.installNow")).toBe("立即更新");
+    expect(translate("en", "update.installNow")).toBe("Update now");
+    expect(translate("zh", "update.retry")).toBe("重试");
+    expect(translate("en", "update.retry")).toBe("Retry");
+    expect(translate("zh", "update.whatsNew")).toBe("更新内容");
+    expect(translate("en", "update.whatsNew")).toBe("What's new");
+    expect(translate("zh", "update.runningBlocked")).toBe(
+      "当前有任务正在运行，请先停止当前任务再更新。",
+    );
+    expect(translate("en", "update.runningBlocked")).toBe(
+      "A task is running. Please stop the current task before updating.",
+    );
+  });
+
+  it("interpolates version, date and progress values", () => {
+    expect(translate("zh", "update.bannerTitle", { version: "v0.6.0" })).toBe(
+      "发现新版本 v0.6.0",
+    );
+    expect(translate("en", "update.bannerTitle", { version: "v0.6.0" })).toBe(
+      "New version v0.6.0 available",
+    );
+    expect(
+      translate("en", "update.bannerMeta", { current: "v0.5.0", date: "Jun 1, 2026" }),
+    ).toBe("Current version v0.5.0 · Released Jun 1, 2026");
+    expect(translate("zh", "update.dialogTitle", { version: "v0.6.0" })).toBe(
+      "新版本 v0.6.0 已就绪",
+    );
+    expect(translate("zh", "update.percent", { percent: 42 })).toBe("42%");
+    expect(translate("en", "update.progressDownloaded", { size: "1.5 MB" })).toBe(
+      "1.5 MB downloaded",
+    );
+    expect(translate("zh", "update.progressDownloaded", { size: "1.5 MB" })).toBe(
+      "已下载 1.5 MB",
+    );
+  });
+});

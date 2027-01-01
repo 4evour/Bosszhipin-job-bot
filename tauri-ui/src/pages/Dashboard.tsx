@@ -17,6 +17,10 @@ import {
 import { eventLogLine, formatEventForDisplay } from "../lib/eventDisplay";
 import { latestPayloadForJob } from "../lib/runView";
 import { useRunStore, useT } from "../store";
+import UpdateControls from "../components/UpdateControls";
+import UpdateDialog from "../components/UpdateDialog";
+import UpdateNotices from "../components/UpdateNotices";
+import { useUpdater } from "../hooks/useUpdater";
 
 const DEFAULT_GREETING =
   "";
@@ -96,6 +100,7 @@ export default function Dashboard() {
   const reviewPending = useRunStore((s) => s.reviewPending);
   const setReviewPending = useRunStore((s) => s.setReviewPending);
   const restoreRunState = useRunStore((s) => s.restoreRunState);
+  const updater = useUpdater();
 
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
   const [profileName, setProfileName] = useState(DEFAULT_PROFILE_NAME);
@@ -639,12 +644,13 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
       <header className="border-b border-[var(--grid)] bg-[var(--panel)]">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-4">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-3 px-6 py-4">
           <div>
             <h1 className="text-xl font-semibold tracking-wide">Bosszhipin Job Bot</h1>
             <p className="mt-1 text-xs text-[var(--muted-fg)]">{t("appSubtitle")}</p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+            <UpdateControls updater={updater} />
             <select
               value={lang}
               onChange={(event) => {
@@ -665,7 +671,9 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-7xl gap-5 px-6 py-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]">
+      <main className="mx-auto max-w-7xl px-6 py-5">
+        <UpdateNotices updater={updater} />
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]">
         <section className="space-y-5">
           <Panel title={t("panel.browserSetup")}>
             <p className="mb-3 text-sm text-[var(--ink)]">{t("browser.guide")}</p>
@@ -1106,7 +1114,9 @@ export default function Dashboard() {
             </div>
           </Panel>
         </aside>
+        </div>
       </main>
+      <UpdateDialog updater={updater} />
     </div>
   );
 }
