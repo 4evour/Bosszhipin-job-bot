@@ -526,6 +526,18 @@ def test_release_workflow_builds_checksum_and_fixed_notes():
     runs = [str(step.get("run", "")) for step in steps]
 
     assert any("releases/generate-notes" in run for run in runs)
+    # 直接推到 main 的提交不会出现在 generate-notes；必须从 git 历史补更新内容。
+    notes_step = next(step for step in steps if "releases/generate-notes" in str(step.get("run", "")))
+    notes_run = notes_step["run"]
+    assert "git log" in notes_run
+    assert "--no-merges" in notes_run
+    assert "dist/generated-notes.md" in notes_run
+    assert "git describe --tags" in notes_run
+    assert "--exclude '*-*'" in notes_run
+    checkout = next(
+        step for step in steps if str(step.get("uses", "")).startswith("actions/checkout")
+    )
+    assert checkout["with"]["fetch-depth"] == 0
     assert any(
         "scripts/release_metadata.py" in run
         and ".github/release-notes-template.md" in run

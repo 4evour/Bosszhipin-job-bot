@@ -147,6 +147,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 生成更新说明时需要从上一个稳定 tag 到当前 tag 的完整提交历史与 tags。
+          fetch-depth: 0
 
       # 把 mac + windows job 上传的 artifact 全部拉下来
       - name: Download all artifacts
@@ -154,14 +157,32 @@ jobs:
         with:
           path: dist
 
-      # 保留 GitHub 按 commit/PR 自动生成的变更说明；下面会和固定安装说明拼在一起。
-      - name: Generate GitHub release notes
+      # 生成供 Release 正文与 latest.json 共用的变更说明：
+      # - GitHub generate-notes 提供 PR 列表与 Full Changelog 链接；
+      # - 直接推送到 main 的提交不会出现在 generate-notes 里，所以再从
+      #   上一个稳定 tag（排除 rc / preview）到当前 tag 的提交历史补一段
+      #   「更新内容」，让更新弹窗能展示这次到底新增/修复了什么。
+      - name: Generate release notes changes
         env:
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           gh api --method POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
-            -f tag_name="$REF_NAME" --jq .body > dist/generated-notes.md
+            -f tag_name="$REF_NAME" --jq .body > dist/github-generated-notes.md
+          git fetch --tags --force origin
+          previous_tag="$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*' "${REF_NAME}^" 2>/dev/null || true)"
+          {
+            echo "## 更新内容"
+            echo
+            if [ -n "$previous_tag" ]; then
+              git log --no-merges --reverse --pretty=format:'* %s (%h)' "${previous_tag}..${REF_NAME}"
+            else
+              git log --no-merges --reverse --pretty=format:'* %s (%h)' "${REF_NAME}"
+            fi
+            echo
+            echo
+            cat dist/github-generated-notes.md
+          } > dist/generated-notes.md
 
       # 校验三个平台产物齐全、生成 SHA256SUMS.txt，用固定模板组装 Release 说明；
       # 传 --repository 后还会校验三平台 updater 产物与 .sig 并生成 latest.json。
