@@ -4,6 +4,7 @@
 - 新增 `get_app_info` IPC 命令，返回当前版本与是否安装版；安装版页头显示版本号和「检查更新」入口，发现新版本时展示更新内容、下载进度并一键安装重启。wheel / 源码模式不显示更新入口。
 - 接入 Tauri 官方 updater / process 插件：`src-tauri/Cargo.toml` 打开对应 feature，`boss_zhipin.tauri` 在构建 app 时注册插件；standalone 与 wheel 两份 Tauri 配置同步更新端点、公钥、Windows passive 安装模式，并补充 `updater:default` / `process:default` 权限。
 - 发布流程支持 `createUpdaterArtifacts` 与 minisign 签名：`scripts/release_metadata.py` 生成三平台 `latest.json`，缺少任一 `.sig` 会让发布失败；`release.yml` 注入签名密钥并上传 `latest.json` 与更新产物，并从上一个稳定 tag 以来的提交历史生成更新说明；构建脚本仅在 `BOSS_UPDATER_ARTIFACTS=1` 时启用签名。
+- macOS 构建把 updater 更新包重命名为 `<ProductName>_<version>_<arch>.app.tar.gz`（签名同步改名），`latest.json` 生成器拦截跨平台同名资产，避免 arm64 与 Intel 更新包在同一个 Release 里互相覆盖。
 - 更新弹窗展示 GitHub 生成的版本变更说明，支持中英文、发布日期、更新说明格式化阅读、下载进度与失败重试。
 - 新增 `docs/wiki/designs/auto-update.md`，记录更新链路、签名密钥备份、发布步骤，以及“v0.6.0 之前的旧版本需要最后手动安装一次”的限制；README / README_EN 同步说明。
 

@@ -14,6 +14,7 @@
 - **Tauri 配置**：`src-tauri/tauri.conf.json`（standalone）与 `src/boss_zhipin/tauri/Tauri.toml`（wheel）的 `plugins.updater` 保存相同的公钥、更新端点和 Windows 安装模式；两者权限都包含 `updater:default` 与 `process:default`。
 - **更新端点**：`https://github.com/4evour/Bosszhipin-job-bot/releases/latest/download/latest.json`。GitHub 的 `latest` 只解析**已发布**且非 prerelease 的 Release，草稿或 prerelease 不会触发更新。
 - **清单生成**：`scripts/release_metadata.py` 在发布 job 中扫描三平台产物与 `.sig`，生成 `latest.json`。Windows 对应 `windows-x86_64`（NSIS 安装器），macOS 对应 `darwin-aarch64` / `darwin-x86_64`（`*.app.tar.gz`）。缺少任一签名都会让发布失败。
+- **macOS 双架构命名**：Tauri 默认把两个 macOS 架构的更新包都叫 `<ProductName>.app.tar.gz`，直接上传会互相覆盖。`build_standalone.sh` 会重命名为 `<ProductName>_<version>_<arch>.app.tar.gz`（`.sig` 同步改名）；`release_metadata.py` 也会在跨平台资产名重复时直接失败。
 - **签名**：私钥只放在 GitHub Secrets（`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`），公钥写在应用配置里。应用下载更新包后先做 minisign 验签，再安装。
 - **前端**：`get_app_info` 返回当前版本和 `standalone`；仅安装版显示版本号、更新入口与更新弹窗。更新内容来自 `latest.json` 的 `notes`：release job 会合并「上一个稳定 tag 到当前 tag 的提交列表」和 GitHub 自动生成的变更说明（含 Full Changelog 链接）；直接推到 main 的提交也能出现在更新弹窗里。
 

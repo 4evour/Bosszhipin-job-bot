@@ -311,9 +311,19 @@ def build_latest_manifest(
         raise ValueError("发布版本号不能为空")
 
     by_platform: dict[str, UpdaterArtifact] = {}
+    asset_owners: dict[str, str] = {}
     for item in updaters:
         if item.platform in by_platform:
             raise ValueError(f"updater 平台重复：{item.platform}")
+        # 例如两个 macOS 架构的 Tauri 产物都叫 "<ProductName>.app.tar.gz"：同名资产
+        # 传到同一个 GitHub Release 会互相覆盖，latest.json 的两个平台就会指向同一
+        # 份文件。这里必须直接失败，迫使构建侧生成带架构的唯一文件名。
+        if item.name in asset_owners:
+            raise ValueError(
+                f"不同平台的更新产物资产名重复：{item.name}"
+                f"（{asset_owners[item.name]} 与 {item.platform}）"
+            )
+        asset_owners[item.name] = item.platform
         by_platform[item.platform] = item
 
     platforms: dict[str, dict[str, str]] = {}

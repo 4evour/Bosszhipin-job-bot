@@ -214,12 +214,39 @@ echo "  ✓ disable-library-validation 已注入"
 # 这两个文件，缺任何一个都别让 CI 继续走到发布步骤。
 if [[ "$UPDATER_ARTIFACTS" == "1" ]]; then
     shopt -s nullglob
-    updater_archives=("$REPO_ROOT"/src-tauri/target/bundle-release/bundle/macos/*.app.tar.gz)
+    # Tauri 在 macOS 上把 updater 包命名为 "<ProductName>.app.tar.gz"（不含版本/架构）。
+    # arm64 与 Intel 两个构建都叫这个名字，传到同一个 Release 会互相覆盖。这里
+    # 重命名成 "<ProductName>_<version>_<arch>.app.tar.gz"（.sig 跟着改名；minisign
+    # 校验文件内容，不校验 outer 文件名），与 DMG 命名保持一致。
+    macos_bundle_dir="$REPO_ROOT/src-tauri/target/bundle-release/bundle/macos"
+    case "$(uname -m)" in
+        arm64|aarch64) arch_tag="aarch64" ;;
+        x86_64) arch_tag="x64" ;;
+        *)
+            echo "❌ 未知 macOS 架构：$(uname -m)，无法命名 updater 产物"
+            exit 1
+            ;;
+    esac
+    version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO_ROOT/src-tauri/Cargo.toml" | head -n 1)"
+    if [[ -z "$version" ]]; then
+        echo "❌ 无法从 src-tauri/Cargo.toml 读取版本号，不能命名 updater 产物"
+        exit 1
+    fi
+    updater_archives=("$macos_bundle_dir"/*.app.tar.gz)
     if (( ${#updater_archives[@]} == 0 )); then
         echo "❌ 已启用 BOSS_UPDATER_ARTIFACTS=1，但没生成 .app.tar.gz 更新产物"
         exit 1
     fi
     for archive in "${updater_archives[@]}"; do
+        archive_name="$(basename "$archive")"
+        if [[ "$archive_name" != *"_${version}_${arch_tag}.app.tar.gz" ]]; then
+            renamed="$macos_bundle_dir/${archive_name%.app.tar.gz}_${version}_${arch_tag}.app.tar.gz"
+            mv "$archive" "$renamed"
+            if [[ -f "$archive.sig" ]]; then
+                mv "$archive.sig" "$renamed.sig"
+            fi
+            archive="$renamed"
+        fi
         if [[ ! -s "$archive.sig" ]]; then
             echo "❌ 更新产物缺少签名：$archive.sig"
             exit 1

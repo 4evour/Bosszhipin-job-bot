@@ -393,6 +393,32 @@ def test_updater_signature_must_match_payload(tmp_path):
         release_metadata.collect_updater_artifacts(dist)
 
 
+def test_duplicate_updater_asset_names_across_macos_arches_fail(tmp_path):
+    """Tauri 默认给两个 macOS 架构都产出 <ProductName>.app.tar.gz，不能静默覆盖。"""
+    dist = _make_dist(tmp_path)
+    sources = _updater_payload_paths(dist)
+    arm_payload = sources["macos-arm64"]
+    x64_payload = sources["macos-x64"]
+    common_name = "BOSS Zhipin Helper.app.tar.gz"
+    arm_common = arm_payload.with_name(common_name)
+    x64_common = x64_payload.with_name(common_name)
+    arm_payload.rename(arm_common)
+    Path(f"{arm_payload}.sig").rename(Path(f"{arm_common}.sig"))
+    x64_payload.rename(x64_common)
+    Path(f"{x64_payload}.sig").rename(Path(f"{x64_common}.sig"))
+
+    updaters = release_metadata.collect_updater_artifacts(dist)
+
+    with pytest.raises(ValueError, match="资产名重复"):
+        release_metadata.build_latest_manifest(
+            updaters,
+            tag="v0.9.0",
+            repository=REPOSITORY,
+            notes="* Auto update",
+            published_at=PUBLISHED_AT,
+        )
+
+
 @pytest.mark.parametrize("content", ["", "  \n\t"])
 def test_empty_updater_signature_fails(tmp_path, content):
     dist = _make_dist(tmp_path)
@@ -669,3 +695,10 @@ def test_build_scripts_gate_updater_artifacts_behind_env_flag():
     assert "TAURI_SIGNING_PRIVATE_KEY" in sh[sh_guard:sh_branch_end]
     # 开启后自检 .app.tar.gz 与 .sig 成对存在。
     assert ".app.tar.gz" in sh and ".sig" in sh
+    # macOS 两个架构默认产物同名，必须重命名成带版本 + 架构的唯一文件名，防止
+    # 传到同一个 Release 时互相覆盖；latest.json 的 URL 取重命名后的实际文件名。
+    assert 'arch_tag="aarch64"' in sh
+    assert 'arch_tag="x64"' in sh
+    assert "_${version}_${arch_tag}.app.tar.gz" in sh
+    assert 'mv "$archive" "$renamed"' in sh
+    assert 'mv "$archive.sig" "$renamed.sig"' in sh
