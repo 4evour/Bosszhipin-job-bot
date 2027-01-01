@@ -7,6 +7,10 @@
 - [错误码与日志阅读指南](errors.md) —— 运行事件、错误码、可能原因与建议操作
 - [FAQ](faq.md) —— 固定招呼语、岗位规则、运行模式相关的常见问题
 
+## 设计与发布
+
+- [应用内更新（Tauri Updater）](designs/auto-update.md) —— 更新链路、签名密钥、发布步骤与旧版本升级说明
+
 ## Architecture Decision Records (ADR)
 
 记录"为什么这么做"和"考虑过什么但没采纳"。读 ADR 比读 commit message 更快搞清

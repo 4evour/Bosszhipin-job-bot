@@ -12,12 +12,13 @@ A local, personal job-search helper for BOSS Zhipin. It opens BOSS Zhipin in a d
 >
 > **You do not need Python, and you do not need to download the Source code.**
 
-Since version 0.2, LLM-generated greetings, resume parsing, RAG, vector stores, and provider settings have been removed; no AI API key is required. Version 0.3 introduced official installers for both Windows and macOS.
+Since version 0.2, LLM-generated greetings, resume parsing, RAG, vector stores, and provider settings have been removed; no AI API key is required. Version 0.3 introduced official installers for both Windows and macOS. Version 0.6 adds in-app update checks and installation.
 
 ## Contents
 
 - [Which installer should I download?](#which-installer-should-i-download)
 - [Install and first launch](#install-and-first-launch)
+- [In-app updates](#in-app-updates)
 - [Your first run](#your-first-run)
 - [Run modes](#run-modes)
 - [Fixed greeting and image](#fixed-greeting-and-image)
@@ -31,14 +32,14 @@ Since version 0.2, LLM-generated greetings, resume parsing, RAG, vector stores, 
 
 Open the **[latest stable release](https://github.com/4evour/Bosszhipin-job-bot/releases/latest)**, expand **Assets**, and download only the file that matches your computer:
 
-| Your computer | File to download (current stable `v0.3.1`) | Size (approx.) | System and browser requirements |
+| Your computer | File to download (current stable `v0.6.0`) | Size (approx.) | System and browser requirements |
 | --- | --- | ---: | --- |
-| Windows 10 / 11, 64-bit (Intel / AMD) | `BOSS.Zhipin.Helper_0.3.1_x64-setup.exe` | 27 MB | Google Chrome or Microsoft Edge required |
-| Mac with Apple silicon (M1 / M2 / M3 / M4…) | `BOSS.Zhipin.Helper_0.3.1_aarch64.dmg` | 51 MB | Google Chrome or Microsoft Edge required |
-| Mac with Intel chip | `BOSS.Zhipin.Helper_0.3.1_x64.dmg` | 51 MB | macOS 13 Ventura or later; Chrome or Edge required |
+| Windows 10 / 11, 64-bit (Intel / AMD) | `BOSS.Zhipin.Helper_0.6.0_x64-setup.exe` | 27 MB | Google Chrome or Microsoft Edge required |
+| Mac with Apple silicon (M1 / M2 / M3 / M4…) | `BOSS.Zhipin.Helper_0.6.0_aarch64.dmg` | 51 MB | Google Chrome or Microsoft Edge required |
+| Mac with Intel chip | `BOSS.Zhipin.Helper_0.6.0_x64.dmg` | 51 MB | macOS 13 Ventura or later; Chrome or Edge required |
 | Linux / Android / iOS / Windows on ARM | No official installer | — | Linux can run the CLI from source; mobile is not supported |
 
-**The current stable release is `v0.3.1`.** Future versions keep the same filename patterns; only the version number changes:
+**The current stable release is `v0.6.0`.** Future versions keep the same filename patterns; only the version number changes:
 
 - Windows: `BOSS.Zhipin.Helper_<version>_x64-setup.exe`
 - Mac with Apple silicon: `BOSS.Zhipin.Helper_<version>_aarch64.dmg`
@@ -52,6 +53,7 @@ Not sure which Mac chip you have? Open the Apple menu in the top-left corner →
 
 - `Source code (zip)` and `Source code (tar.gz)` are GitHub's source archives. They are not installable applications.
 - `SHA256SUMS.txt` is a checksum manifest for verifying downloads. It is not an installer.
+- `latest.json` and the `.sig` files are updater metadata and signatures. You do not need to download them manually.
 - Old Mac previews (`v*-mac-preview.*`) are superseded by the stable release. They were Apple-silicon-only and used `-lite.dmg` and `-full.dmg` variants. **Do not look for `lite` or `full` packages from old instructions.** The current stable release does not bundle Chromium, so Mac users also need Chrome or Edge installed.
 
 > For normal use, download only a **Latest** stable release. Pre-releases are for testing. Exact filenames and sizes may change in later versions; always match them against the Assets of the corresponding release.
@@ -62,7 +64,7 @@ The installers include the Python runtime and dependencies, but **no browser**. 
 
 ### Windows 10 / 11 x64
 
-1. Download and run `BOSS.Zhipin.Helper_0.3.1_x64-setup.exe`. Follow the installer prompts; it installs for the current user.
+1. Download and run `BOSS.Zhipin.Helper_0.6.0_x64-setup.exe`. Follow the installer prompts; it installs for the current user.
 2. Launch **BOSS Zhipin Helper** from the Start menu.
 3. If Windows SmartScreen says the publisher is unknown, first confirm the file came from this repository's latest release and that its SHA-256 matches `SHA256SUMS.txt`, then choose **More info → Run anyway**. Do not turn off Defender or SmartScreen for this.
 
@@ -82,12 +84,12 @@ The installers include the Python runtime and dependencies, but **no browser**. 
 
 ### Verify the download (optional)
 
-The v0.3.1 release includes `SHA256SUMS.txt` with SHA-256 hashes for all three installers. After downloading, compare its values with the file you downloaded.
+The v0.6.0 release includes `SHA256SUMS.txt` with SHA-256 hashes for all three installers. After downloading, compare its values with the file you downloaded.
 
 In the download folder, open Windows PowerShell:
 
 ```powershell
-Get-FileHash .\BOSS.Zhipin.Helper_0.3.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\BOSS.Zhipin.Helper_0.6.0_x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -95,15 +97,27 @@ macOS Terminal (Apple-silicon example):
 
 ```bash
 cd ~/Downloads
-shasum -a 256 BOSS.Zhipin.Helper_0.3.1_aarch64.dmg
+shasum -a 256 BOSS.Zhipin.Helper_0.6.0_aarch64.dmg
 cat SHA256SUMS.txt
 ```
 
-Install only when the hashes match. If the version number has changed, replace `0.3.1` in the command; delete and re-download any file whose hash does not match.
+Install only when the hashes match. If the version number has changed, replace `0.6.0` in the command; delete and re-download any file whose hash does not match.
 
 ### The installed app starts without sample profiles
 
 On first launch, the installed app has no profiles in its data directory and offers the default name `gui-default`. Fill in your rules and greeting, then click **Save profile** (or click **Start**, which saves the current form first). The sample `profiles/*.yml` files in this repository are mainly for running from source and for the CLI.
+
+## In-app updates
+
+Starting with `v0.6.0`, the installed app can update itself:
+
+1. The header shows the current version. Click **Check for updates** to query the latest stable release.
+2. When a new version is available, the dialog shows its version, release date, and what changed (new features and fixes).
+3. Click **Update now** to download and verify the package. Windows runs the installer and restarts the app; macOS replaces the app and restarts it. Stop any running task before updating.
+
+**Older versions need one final manual download.** Only builds that already contain the updater can update in-app. Versions before `v0.6.0` (including `v0.3.2`) have no update entry point, so install `v0.6.0` manually once. After that, future releases can be installed from inside the app.
+
+Updates are signature-verified and come only from this repository's GitHub Releases. If an in-app update fails because of the network, download the installer manually from the [latest stable release](https://github.com/4evour/Bosszhipin-job-bot/releases/latest) and install it over the current version; profiles, greetings, and browser login state are preserved.
 
 ## Your first run
 

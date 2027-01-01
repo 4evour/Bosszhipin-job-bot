@@ -12,12 +12,13 @@
 >
 > **不需要安装 Python，也不需要下载 Source code。**
 
-0.2 起已移除 LLM 生成招呼语、简历解析、RAG、向量库和 provider 配置，因此不需要任何 AI API key。0.3 起同时提供 Windows 与 macOS 正式安装包。
+0.2 起已移除 LLM 生成招呼语、简历解析、RAG、向量库和 provider 配置，因此不需要任何 AI API key。0.3 起同时提供 Windows 与 macOS 正式安装包。0.6 起支持应用内检查并安装更新。
 
 ## 目录
 
 - [我该下载哪个安装包](#我该下载哪个安装包)
 - [安装与首次打开](#安装与首次打开)
+- [应用内更新](#应用内更新)
 - [第一次运行](#第一次运行)
 - [运行模式](#运行模式)
 - [固定招呼语与图片](#固定招呼语与图片)
@@ -31,14 +32,14 @@
 
 打开 **[最新正式版 Release](https://github.com/4evour/Bosszhipin-job-bot/releases/latest)**，展开 **Assets**，按你的电脑只选一个文件：
 
-| 你的电脑 | 要下载的文件（当前正式版 `v0.3.1`） | 大小（约） | 系统与浏览器要求 |
+| 你的电脑 | 要下载的文件（当前正式版 `v0.6.0`） | 大小（约） | 系统与浏览器要求 |
 | --- | --- | ---: | --- |
-| Windows 10 / 11，64 位（Intel / AMD） | `BOSS.Zhipin.Helper_0.3.1_x64-setup.exe` | 27 MB | 需要 Google Chrome 或 Microsoft Edge |
-| Mac，Apple 芯片（M1 / M2 / M3 / M4…） | `BOSS.Zhipin.Helper_0.3.1_aarch64.dmg` | 51 MB | 需要 Google Chrome 或 Microsoft Edge |
-| Mac，Intel 芯片 | `BOSS.Zhipin.Helper_0.3.1_x64.dmg` | 51 MB | macOS 13 Ventura 或更新；需要 Chrome 或 Edge |
+| Windows 10 / 11，64 位（Intel / AMD） | `BOSS.Zhipin.Helper_0.6.0_x64-setup.exe` | 27 MB | 需要 Google Chrome 或 Microsoft Edge |
+| Mac，Apple 芯片（M1 / M2 / M3 / M4…） | `BOSS.Zhipin.Helper_0.6.0_aarch64.dmg` | 51 MB | 需要 Google Chrome 或 Microsoft Edge |
+| Mac，Intel 芯片 | `BOSS.Zhipin.Helper_0.6.0_x64.dmg` | 51 MB | macOS 13 Ventura 或更新；需要 Chrome 或 Edge |
 | Linux / Android / iOS / Windows ARM | 暂无官方安装包 | — | Linux 可从源码运行 CLI；移动端不支持 |
 
-**当前最新正式版是 `v0.3.1`。** 后续版本沿用同一命名格式，只有版本号会变：
+**当前最新正式版是 `v0.6.0`。** 后续版本沿用同一命名格式，只有版本号会变：
 
 - Windows：`BOSS.Zhipin.Helper_<版本>_x64-setup.exe`
 - Mac Apple 芯片：`BOSS.Zhipin.Helper_<版本>_aarch64.dmg`
@@ -52,6 +53,7 @@
 
 - `Source code (zip)`、`Source code (tar.gz)`：GitHub 自动附带的源码压缩包，下载后不能直接安装。
 - `SHA256SUMS.txt`：校验和清单，用于核对下载是否完整，不是安装程序。
+- `latest.json` 与各个 `.sig` 文件：应用内更新器使用的版本清单和签名，不需要手动下载安装。
 - 旧 Mac 测试版（`v*-mac-preview.*`）：已被正式版取代，只有 Apple 芯片版本，并且曾分为 `-lite.dmg` 与 `-full.dmg`。**不要按旧教程再找 `lite` / `full` 包**；当前正式版不内置 Chromium，Mac 上同样需要先安装 Chrome 或 Edge。
 
 > 日常使用请只取 **Latest** 正式版；Pre-release 仅用于试点测试。安装包文件名和大小可能随后续版本变化，以对应 Release 的 Assets 为准。
@@ -62,7 +64,7 @@
 
 ### Windows 10 / 11 x64
 
-1. 下载并双击 `BOSS.Zhipin.Helper_0.3.1_x64-setup.exe`，按提示完成安装（为当前用户安装）。
+1. 下载并双击 `BOSS.Zhipin.Helper_0.6.0_x64-setup.exe`，按提示完成安装（为当前用户安装）。
 2. 从开始菜单打开 **BOSS Zhipin Helper**。
 3. 如果 Windows SmartScreen 提示「未知发布者」，先确认文件来自本仓库最新 Release，并核对 SHA-256 一致，再选择「更多信息 → 仍要运行」。不要为此关闭 Defender 或 SmartScreen。
 
@@ -82,12 +84,12 @@
 
 ### 下载后校验（可选）
 
-v0.3.1 的 Release 附带 `SHA256SUMS.txt`，其中列出了三个安装包的 SHA-256。下载后建议与安装包比对：
+v0.6.0 的 Release 附带 `SHA256SUMS.txt`，其中列出了三个安装包的 SHA-256。下载后建议与安装包比对：
 
 在下载目录打开 Windows PowerShell：
 
 ```powershell
-Get-FileHash .\BOSS.Zhipin.Helper_0.3.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\BOSS.Zhipin.Helper_0.6.0_x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -95,15 +97,27 @@ macOS Terminal（以 Apple 芯片版为例）：
 
 ```bash
 cd ~/Downloads
-shasum -a 256 BOSS.Zhipin.Helper_0.3.1_aarch64.dmg
+shasum -a 256 BOSS.Zhipin.Helper_0.6.0_aarch64.dmg
 cat SHA256SUMS.txt
 ```
 
-两处哈希一致才安装。若版本号已变化，替换命令里的 `0.3.1`；不一致的文件请删除后重新下载。
+两处哈希一致才安装。若版本号已变化，替换命令里的 `0.6.0`；不一致的文件请删除后重新下载。
 
 ### 安装版没有示例 profile 是正常的
 
 安装版首次启动时，配置目录里还没有 profile，界面会以默认名称 `gui-default` 让你新建。填好规则和招呼语后点「保存 profile」，或直接点「开始运行」（会先保存当前表单）即可。仓库里的 `profiles/*.yml` 示例主要供源码运行和 CLI 使用。
+
+## 应用内更新
+
+从 `v0.6.0` 开始，安装版自带应用内更新：
+
+1. 页头会显示当前版本号；点「检查更新」即可查询最新正式版。
+2. 发现新版本时，界面会显示新版本号、发布日期和本次更新内容（新增功能、修复项等）。
+3. 点「立即更新」后会自动下载并校验安装包；Windows 会运行安装器并重启，macOS 会替换应用并重启。更新前建议先停止正在运行的任务。
+
+**旧版本需要最后手动下载一次。** 只有本身包含更新器的版本才能应用内升级。`v0.6.0` 之前的版本（包括 `v0.3.2`）没有更新入口，需要手动下载一次 `v0.6.0` 安装包；装好 `v0.6.0` 之后，后续版本就可以在应用内直接更新。
+
+更新包使用签名校验，且只从本仓库 GitHub Release 获取。如果应用内更新因网络原因失败，可以到 [最新正式版 Release](https://github.com/4evour/Bosszhipin-job-bot/releases/latest) 手动下载安装包覆盖安装；profile、招呼语和浏览器登录态都会保留。
 
 ## 第一次运行
 
