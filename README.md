@@ -34,9 +34,9 @@
 
 | 你的电脑 | 要下载的文件（当前正式版 `v0.6.0`） | 大小（约） | 系统与浏览器要求 |
 | --- | --- | ---: | --- |
-| Windows 10 / 11，64 位（Intel / AMD） | `BOSS.Zhipin.Helper_0.6.0_x64-setup.exe` | 27 MB | 需要 Google Chrome 或 Microsoft Edge |
-| Mac，Apple 芯片（M1 / M2 / M3 / M4…） | `BOSS.Zhipin.Helper_0.6.0_aarch64.dmg` | 51 MB | 需要 Google Chrome 或 Microsoft Edge |
-| Mac，Intel 芯片 | `BOSS.Zhipin.Helper_0.6.0_x64.dmg` | 51 MB | macOS 13 Ventura 或更新；需要 Chrome 或 Edge |
+| Windows 10 / 11，64 位（Intel / AMD） | `BOSS.Zhipin.Helper_0.6.0_x64-setup.exe` | 29 MB | 需要 Google Chrome 或 Microsoft Edge |
+| Mac，Apple 芯片（M1 / M2 / M3 / M4…） | `BOSS.Zhipin.Helper_0.6.0_aarch64.dmg` | 52 MB | 需要 Google Chrome 或 Microsoft Edge |
+| Mac，Intel 芯片 | `BOSS.Zhipin.Helper_0.6.0_x64.dmg` | 52 MB | macOS 13 Ventura 或更新；需要 Chrome 或 Edge |
 | Linux / Android / iOS / Windows ARM | 暂无官方安装包 | — | Linux 可从源码运行 CLI；移动端不支持 |
 
 **当前最新正式版是 `v0.6.0`。** 后续版本沿用同一命名格式，只有版本号会变：

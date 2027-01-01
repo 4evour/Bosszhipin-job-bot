@@ -34,9 +34,9 @@ Open the **[latest stable release](https://github.com/4evour/Bosszhipin-job-bot/
 
 | Your computer | File to download (current stable `v0.6.0`) | Size (approx.) | System and browser requirements |
 | --- | --- | ---: | --- |
-| Windows 10 / 11, 64-bit (Intel / AMD) | `BOSS.Zhipin.Helper_0.6.0_x64-setup.exe` | 27 MB | Google Chrome or Microsoft Edge required |
-| Mac with Apple silicon (M1 / M2 / M3 / M4…) | `BOSS.Zhipin.Helper_0.6.0_aarch64.dmg` | 51 MB | Google Chrome or Microsoft Edge required |
-| Mac with Intel chip | `BOSS.Zhipin.Helper_0.6.0_x64.dmg` | 51 MB | macOS 13 Ventura or later; Chrome or Edge required |
+| Windows 10 / 11, 64-bit (Intel / AMD) | `BOSS.Zhipin.Helper_0.6.0_x64-setup.exe` | 29 MB | Google Chrome or Microsoft Edge required |
+| Mac with Apple silicon (M1 / M2 / M3 / M4…) | `BOSS.Zhipin.Helper_0.6.0_aarch64.dmg` | 52 MB | Google Chrome or Microsoft Edge required |
+| Mac with Intel chip | `BOSS.Zhipin.Helper_0.6.0_x64.dmg` | 52 MB | macOS 13 Ventura or later; Chrome or Edge required |
 | Linux / Android / iOS / Windows on ARM | No official installer | — | Linux can run the CLI from source; mobile is not supported |
 
 **The current stable release is `v0.6.0`.** Future versions keep the same filename patterns; only the version number changes:
