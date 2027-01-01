@@ -32,14 +32,14 @@
 
 打开 **[最新正式版 Release](https://github.com/4evour/Bosszhipin-job-bot/releases/latest)**，展开 **Assets**，按你的电脑只选一个文件：
 
-| 你的电脑 | 要下载的文件（当前正式版 `v0.6.0`） | 大小（约） | 系统与浏览器要求 |
+| 你的电脑 | 要下载的文件（当前正式版 `v0.6.1`） | 大小（约） | 系统与浏览器要求 |
 | --- | --- | ---: | --- |
-| Windows 10 / 11，64 位（Intel / AMD） | `BOSS.Zhipin.Helper_0.6.0_x64-setup.exe` | 29 MB | 需要 Google Chrome 或 Microsoft Edge |
-| Mac，Apple 芯片（M1 / M2 / M3 / M4…） | `BOSS.Zhipin.Helper_0.6.0_aarch64.dmg` | 52 MB | 需要 Google Chrome 或 Microsoft Edge |
-| Mac，Intel 芯片 | `BOSS.Zhipin.Helper_0.6.0_x64.dmg` | 52 MB | macOS 13 Ventura 或更新；需要 Chrome 或 Edge |
+| Windows 10 / 11，64 位（Intel / AMD） | `BOSS.Zhipin.Helper_0.6.1_x64-setup.exe` | 29 MB | 需要 Google Chrome 或 Microsoft Edge |
+| Mac，Apple 芯片（M1 / M2 / M3 / M4…） | `BOSS.Zhipin.Helper_0.6.1_aarch64.dmg` | 52 MB | 需要 Google Chrome 或 Microsoft Edge |
+| Mac，Intel 芯片 | `BOSS.Zhipin.Helper_0.6.1_x64.dmg` | 52 MB | macOS 13 Ventura 或更新；需要 Chrome 或 Edge |
 | Linux / Android / iOS / Windows ARM | 暂无官方安装包 | — | Linux 可从源码运行 CLI；移动端不支持 |
 
-**当前最新正式版是 `v0.6.0`。** 后续版本沿用同一命名格式，只有版本号会变：
+**当前最新正式版是 `v0.6.1`。** 后续版本沿用同一命名格式，只有版本号会变：
 
 - Windows：`BOSS.Zhipin.Helper_<版本>_x64-setup.exe`
 - Mac Apple 芯片：`BOSS.Zhipin.Helper_<版本>_aarch64.dmg`
@@ -64,7 +64,7 @@
 
 ### Windows 10 / 11 x64
 
-1. 下载并双击 `BOSS.Zhipin.Helper_0.6.0_x64-setup.exe`，按提示完成安装（为当前用户安装）。
+1. 下载并双击 `BOSS.Zhipin.Helper_0.6.1_x64-setup.exe`，按提示完成安装（为当前用户安装）。
 2. 从开始菜单打开 **BOSS Zhipin Helper**。
 3. 如果 Windows SmartScreen 提示「未知发布者」，先确认文件来自本仓库最新 Release，并核对 SHA-256 一致，再选择「更多信息 → 仍要运行」。不要为此关闭 Defender 或 SmartScreen。
 
@@ -84,12 +84,12 @@
 
 ### 下载后校验（可选）
 
-v0.6.0 的 Release 附带 `SHA256SUMS.txt`，其中列出了三个安装包的 SHA-256。下载后建议与安装包比对：
+v0.6.1 的 Release 附带 `SHA256SUMS.txt`，其中列出了三个安装包的 SHA-256。下载后建议与安装包比对：
 
 在下载目录打开 Windows PowerShell：
 
 ```powershell
-Get-FileHash .\BOSS.Zhipin.Helper_0.6.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\BOSS.Zhipin.Helper_0.6.1_x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -97,11 +97,11 @@ macOS Terminal（以 Apple 芯片版为例）：
 
 ```bash
 cd ~/Downloads
-shasum -a 256 BOSS.Zhipin.Helper_0.6.0_aarch64.dmg
+shasum -a 256 BOSS.Zhipin.Helper_0.6.1_aarch64.dmg
 cat SHA256SUMS.txt
 ```
 
-两处哈希一致才安装。若版本号已变化，替换命令里的 `0.6.0`；不一致的文件请删除后重新下载。
+两处哈希一致才安装。若版本号已变化，替换命令里的 `0.6.1`；不一致的文件请删除后重新下载。
 
 ### 安装版没有示例 profile 是正常的
 
