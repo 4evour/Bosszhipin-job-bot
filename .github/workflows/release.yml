@@ -1,5 +1,7 @@
 # 推送 v* 标签后构建 Windows 与 macOS（Apple 芯片与 Intel）并生成 Release 草稿。
-# 手动运行或修改打包相关内容的 PR 只上传 Windows 测试安装器。
+# 正式 tag 发布时启用 Tauri updater artifacts + minisign 签名，release job
+# 生成 latest.json 随 Release 一起上传；PR/手动触发不启用 updater、不注入签名密钥，
+# 只上传测试安装器。
 name: Release
 
 on:
@@ -107,10 +109,20 @@ jobs:
       - name: Build Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          # 只有 tag push 的正式发布才启用 updater artifacts 并注入签名密钥；
+          # PR / 手动触发时环境变量为空/0，本地构建行为保持不变。
+          BOSS_UPDATER_ARTIFACTS: ${{ github.event_name == 'push' && '1' || '0' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: ./scripts/build_standalone.ps1
 
       - name: Build macOS disk image
         if: runner.os == 'macOS'
+        env:
+          BOSS_UPDATER_ARTIFACTS: ${{ github.event_name == 'push' && '1' || '0' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: bash scripts/build_standalone.sh
 
       - name: Upload bundle artifacts
@@ -119,7 +131,10 @@ jobs:
           name: ${{ matrix.os == 'windows-latest' && 'windows-x64' || (matrix.os == 'macos-latest' && 'macos-arm64' || 'macos-x64') }}
           path: |
             src-tauri/target/bundle-release/bundle/nsis/*-setup.exe
+            src-tauri/target/bundle-release/bundle/nsis/*.exe.sig
             src-tauri/target/bundle-release/bundle/dmg/*.dmg
+            src-tauri/target/bundle-release/bundle/macos/*.app.tar.gz
+            src-tauri/target/bundle-release/bundle/macos/*.app.tar.gz.sig
           if-no-files-found: error
           retention-days: 14
 
@@ -148,7 +163,10 @@ jobs:
           gh api --method POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="$REF_NAME" --jq .body > dist/generated-notes.md
 
-      # 校验三个平台产物齐全、生成 SHA256SUMS.txt，并用固定模板组装 Release 说明。
+      # 校验三个平台产物齐全、生成 SHA256SUMS.txt，用固定模板组装 Release 说明；
+      # 传 --repository 后还会校验三平台 updater 产物与 .sig 并生成 latest.json。
+      # GitHub Release 的 latest.json 端点：
+      # https://github.com/4evour/Bosszhipin-job-bot/releases/latest/download/latest.json
       - name: Generate checksums and release notes
         env:
           REF_NAME: ${{ github.ref_name }}
@@ -157,7 +175,8 @@ jobs:
             --dist dist \
             --tag "$REF_NAME" \
             --template .github/release-notes-template.md \
-            --changes dist/generated-notes.md
+            --changes dist/generated-notes.md \
+            --repository "$GITHUB_REPOSITORY"
 
       # 调试用：把待上传的文件列出来，CI log 里能看清楚
       - name: List artifacts
@@ -180,3 +199,4 @@ jobs:
             dist/macos-x64/**
             dist/windows-x64/**
             dist/SHA256SUMS.txt
+            dist/latest.json

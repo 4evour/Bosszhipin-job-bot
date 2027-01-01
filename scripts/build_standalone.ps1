@@ -8,10 +8,16 @@
 # 用法（PowerShell）：
 #   .\scripts\build_standalone.ps1
 #   $env:BOSS_PYEMBED_REBUILD = '1'; .\scripts\build_standalone.ps1   # 强制重建 pyembed
+#   $env:BOSS_UPDATER_ARTIFACTS = '1'; .\scripts\build_standalone.ps1 # 发布构建：生成并签名 updater 产物
 #
 # 产物：
 #   src-tauri\target\bundle-release\boss-zhipin.exe                  （raw exe）
 #   src-tauri\target\bundle-release\bundle\nsis\*-setup.exe          （NSIS 安装器）
+#   src-tauri\target\bundle-release\bundle\nsis\*-setup.exe.sig      （仅 BOSS_UPDATER_ARTIFACTS=1）
+#
+# BOSS_UPDATER_ARTIFACTS=1 时会追加 --config src-tauri/tauri.updater.json
+# （打开 bundle.createUpdaterArtifacts），并要求 TAURI_SIGNING_PRIVATE_KEY 已设置；
+# 默认关闭，本地开发构建不需要 updater 签名密钥。
 #
 # 前置：
 #   - Visual Studio Build Tools（含 "Desktop development with C++" workload）
@@ -148,10 +154,27 @@ Write-Host "==> tauri build（bundle-release profile）"
 # 必须从 repo root 跑——tauri CLI 只往**子目录**找 src-tauri/tauri.conf.json。
 $TauriBin = Join-Path $TauriUiDir 'node_modules\.bin\tauri.cmd'
 if (-not (Test-Path $TauriBin)) { throw "tauri CLI 没装：$TauriBin（pnpm install 失败？）" }
-& $TauriBin build `
-    --config (Join-Path $RepoRoot 'src-tauri\tauri.bundle.json') `
-    --bundles nsis `
-    -- --profile bundle-release
+
+# 自动更新默认关闭：只有显式 BOSS_UPDATER_ARTIFACTS=1（CI 的 tag 发布）才
+# 追加 --config tauri.updater.json，让 tauri CLI 生成 .sig 并启用
+# createUpdaterArtifacts。本地构建没配签名密钥时保持原行为，不会失败。
+$UpdaterArtifacts = $env:BOSS_UPDATER_ARTIFACTS -eq '1'
+$UpdaterConfig = Join-Path $RepoRoot 'src-tauri\tauri.updater.json'
+$TauriArgs = @('build', '--config', (Join-Path $RepoRoot 'src-tauri\tauri.bundle.json'))
+if ($UpdaterArtifacts) {
+    if (-not (Test-Path -PathType Leaf $UpdaterConfig)) {
+        throw "BOSS_UPDATER_ARTIFACTS=1 但找不到 updater 配置：$UpdaterConfig"
+    }
+    if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+        throw "BOSS_UPDATER_ARTIFACTS=1 需要设置 TAURI_SIGNING_PRIVATE_KEY（Tauri updater 签名私钥）"
+    }
+    Write-Host "==> 启用 updater artifacts（追加 --config $UpdaterConfig）"
+    $TauriArgs += @('--config', $UpdaterConfig)
+} else {
+    Write-Host "==> 未启用 updater artifacts（需要 BOSS_UPDATER_ARTIFACTS=1 才生成 .sig）"
+}
+$TauriArgs += @('--bundles', 'nsis', '--', '--profile', 'bundle-release')
+& $TauriBin @TauriArgs
 if ($LASTEXITCODE -ne 0) { throw "tauri build 失败（exit $LASTEXITCODE）" }
 
 # ---------- 6. 产物自检 ----------
@@ -168,4 +191,18 @@ $Installers = @(Get-ChildItem -LiteralPath $NsisDir -Filter '*-setup.exe' -File 
 if (-not $Installers) { throw "未生成可分发的 NSIS 安装器：$NsisDir" }
 foreach ($Installer in $Installers) {
     Write-Host "[OK] 安装器：$($Installer.FullName)"
+}
+if ($UpdaterArtifacts) {
+    # updater 签名是 latest.json 的必填项：安装器缺 .sig 就直接失败，别等
+    # release job 生成清单时才发现无法自动更新。
+    foreach ($Installer in $Installers) {
+        $Signature = "$($Installer.FullName).sig"
+        if (-not (Test-Path -LiteralPath $Signature -PathType Leaf)) {
+            throw "已启用 updater artifacts，但安装器缺少签名：$Signature"
+        }
+        if ((Get-Item -LiteralPath $Signature).Length -eq 0) {
+            throw "更新签名为空：$Signature"
+        }
+        Write-Host "[OK] 更新签名：$Signature"
+    }
 }

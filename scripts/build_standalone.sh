@@ -9,8 +9,15 @@
 # 用法：
 #   ./scripts/build_standalone.sh            # 全量构建
 #   BOSS_PYEMBED_REBUILD=1 ./scripts/...     # 强制重建 pyembed
+#   BOSS_UPDATER_ARTIFACTS=1 ./scripts/...   # 发布构建：额外生成并签名 .app.tar.gz
 #
 # 产物：src-tauri/target/bundle-release/bundle/macos/BOSS Zhipin Helper.app
+#       src-tauri/target/bundle-release/bundle/macos/*.app.tar.gz(.sig)
+#       （.app.tar.gz 与 .sig 仅在 BOSS_UPDATER_ARTIFACTS=1 时生成）
+#
+# BOSS_UPDATER_ARTIFACTS=1 时会追加 --config src-tauri/tauri.updater.json
+# （打开 bundle.createUpdaterArtifacts），并要求 TAURI_SIGNING_PRIVATE_KEY 已设置；
+# 默认关闭，本地开发构建不需要 updater 签名密钥。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -123,14 +130,32 @@ pnpm --dir "$REPO_ROOT/tauri-ui" install --frozen-lockfile
 echo "==> tauri build（bundle-release profile）"
 # --config tauri.bundle.json：把 pyembed/python 作为 resources 打进 .app；
 # 不直接写进 tauri.conf.json 是因为 wheel dev 模式不需要也不该带这坨。
+# 自动更新默认关闭：只有显式 BOSS_UPDATER_ARTIFACTS=1（CI 的 tag 发布）才
+# 追加 --config tauri.updater.json，生成 .app.tar.gz 与 .sig；本地没配签名
+# 密钥时保持原行为，不要求 TAURI_SIGNING_PRIVATE_KEY。
 # 注意必须从 repo root 跑——tauri CLI 只往**子目录**找 src-tauri/tauri.conf.json，
 # 从 tauri-ui/ 里跑会 "Couldn't recognize the current folder as a Tauri project"。
 cd "$REPO_ROOT"
 export TAURI_FRONTEND_PATH="$REPO_ROOT/tauri-ui"
-"$REPO_ROOT/tauri-ui/node_modules/.bin/tauri" build \
-    --config "$REPO_ROOT/src-tauri/tauri.bundle.json" \
-    --bundles "${BOSS_MAC_BUNDLES:-app,dmg}" \
-    -- --profile bundle-release
+TAURI_ARGS=(build --config "$REPO_ROOT/src-tauri/tauri.bundle.json")
+UPDATER_ARTIFACTS=0
+if [[ "${BOSS_UPDATER_ARTIFACTS:-}" == "1" ]]; then
+    UPDATER_ARTIFACTS=1
+    if [[ ! -f "$REPO_ROOT/src-tauri/tauri.updater.json" ]]; then
+        echo "❌ BOSS_UPDATER_ARTIFACTS=1 但找不到 src-tauri/tauri.updater.json"
+        exit 1
+    fi
+    if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+        echo "❌ BOSS_UPDATER_ARTIFACTS=1 需要设置 TAURI_SIGNING_PRIVATE_KEY（Tauri updater 签名私钥）"
+        exit 1
+    fi
+    echo "==> 启用 updater artifacts（追加 --config src-tauri/tauri.updater.json）"
+    TAURI_ARGS+=(--config "$REPO_ROOT/src-tauri/tauri.updater.json")
+else
+    echo "==> 未启用 updater artifacts（需要 BOSS_UPDATER_ARTIFACTS=1 才生成 .sig）"
+fi
+TAURI_ARGS+=(--bundles "${BOSS_MAC_BUNDLES:-app,dmg}" -- --profile bundle-release)
+"$REPO_ROOT/tauri-ui/node_modules/.bin/tauri" "${TAURI_ARGS[@]}"
 
 # ---------- 6. 产物自检 ----------
 APP="$REPO_ROOT/src-tauri/target/bundle-release/bundle/macos/BOSS Zhipin Helper.app"
@@ -183,5 +208,26 @@ if ! codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "disable-library-
     exit 1
 fi
 echo "  ✓ disable-library-validation 已注入"
+
+# ---------- 9. updater 产物自检（仅 BOSS_UPDATER_ARTIFACTS=1）----------
+# Tauri 在 bundle/macos/ 下生成 .app.tar.gz 和同名 .sig；latest.json 依赖
+# 这两个文件，缺任何一个都别让 CI 继续走到发布步骤。
+if [[ "$UPDATER_ARTIFACTS" == "1" ]]; then
+    shopt -s nullglob
+    updater_archives=("$REPO_ROOT"/src-tauri/target/bundle-release/bundle/macos/*.app.tar.gz)
+    if (( ${#updater_archives[@]} == 0 )); then
+        echo "❌ 已启用 BOSS_UPDATER_ARTIFACTS=1，但没生成 .app.tar.gz 更新产物"
+        exit 1
+    fi
+    for archive in "${updater_archives[@]}"; do
+        if [[ ! -s "$archive.sig" ]]; then
+            echo "❌ 更新产物缺少签名：$archive.sig"
+            exit 1
+        fi
+        echo "[OK] 更新产物：$archive"
+        echo "[OK] 更新签名：$archive.sig"
+    done
+    shopt -u nullglob
+fi
 
 echo "✅ 构建完成：$APP"

@@ -145,6 +145,10 @@ def test_release_workflow_builds_and_attaches_intel_mac():
     assert "windows-x64" in name_expression
     assert "macos-arm64" in name_expression
     assert "macos-x64" in name_expression
+    upload_paths = upload["with"]["path"]
+    assert "bundle/macos/*.app.tar.gz" in upload_paths
+    assert "bundle/macos/*.app.tar.gz.sig" in upload_paths
+    assert "bundle/nsis/*.exe.sig" in upload_paths
 
     release_step = next(
         step
@@ -155,6 +159,7 @@ def test_release_workflow_builds_and_attaches_intel_mac():
     assert "dist/macos-arm64/**" in files
     assert "dist/macos-x64/**" in files
     assert "dist/windows-x64/**" in files
+    assert "dist/latest.json" in files
 
 
 def test_docs_point_to_current_release_installers_for_both_mac_architectures():
